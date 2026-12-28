@@ -1,0 +1,131 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Common, Streams, validCommon } from './contracts';
+import './style.css';
+
+type Name = keyof Streams;
+type Snapshot<T> = { value: T | null; failed: boolean };
+const interval = 250;
+const staleMs = Math.max(1000, Number(new URLSearchParams(location.search).get('stale_ms')) || 3000);
+
+function useStatus<K extends Name>(name: K): Snapshot<Streams[K]> {
+  const [snapshot, set] = useState<Snapshot<Streams[K]>>({ value: null, failed: false });
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController | null = null;
+    async function poll() {
+      controller = new AbortController();
+      const requestController = controller;
+      const timeout = setTimeout(() => requestController.abort(), 2000);
+      try {
+        const response = await fetch(`status/${name}.json?t=${Date.now()}`, { cache: 'no-store', signal: requestController.signal });
+        if (!response.ok) throw new Error('Status unavailable');
+        const value: unknown = await response.json();
+        if (!validCommon(value, name)) throw new Error('Invalid status contract');
+        if (active) set({ value: value as Streams[K], failed: false });
+      } catch {
+        if (active) set(old => ({ ...old, failed: true }));
+      } finally {
+        clearTimeout(timeout);
+        if (active) timer = setTimeout(poll, interval);
+      }
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); controller?.abort(); };
+  }, [name]);
+  return snapshot;
+}
+
+function usePreview(session: string | undefined, sequence: number | null | undefined) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const current = useRef<string | null>(null);
+  const wanted = useRef('');
+  wanted.current = `${session}:${sequence}`;
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController | null = null;
+    let shown = '';
+    async function poll() {
+      const key = wanted.current;
+      if (key === shown) { timer = setTimeout(poll, interval); return; }
+      controller = new AbortController();
+      const requestController = controller;
+      const timeout = setTimeout(() => requestController.abort(), 4000);
+      try {
+        const response = await fetch(`latest.jpg?t=${Date.now()}`, { cache: 'no-store', signal: requestController.signal });
+        if (!response.ok) throw new Error('No complete preview');
+        const blob = await response.blob();
+        // Decode before replacing the last good image.
+        const bitmap = await createImageBitmap(blob);
+        bitmap.close();
+        if (active && key === wanted.current) {
+          const next = URL.createObjectURL(blob);
+          const old = current.current;
+          current.current = next; setUrl(next); setFailed(false); shown = key;
+          if (old) URL.revokeObjectURL(old);
+        }
+      } catch { if (active) setFailed(true); }
+      finally { clearTimeout(timeout); if (active) timer = setTimeout(poll, interval); }
+    }
+    void poll();
+    return () => { active = false; clearTimeout(timer); controller?.abort(); if (current.current) URL.revokeObjectURL(current.current); };
+  }, []);
+  return { url, failed };
+}
+
+const num = (v: number | undefined | null) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : '—';
+const gb = (v: number | undefined) => v === undefined ? '—' : `${(v / 1e9).toFixed(1)} GB`;
+const duration = (seconds: number) => new Date(Math.max(0, seconds) * 1000).toISOString().slice(11, 19);
+function health(snapshot: Snapshot<Common>, now: number) {
+  const v = snapshot.value;
+  if (!v) return 'unavailable';
+  if (snapshot.failed) return 'unavailable';
+  if (now - Date.parse(v.updated_at) > staleMs || Date.parse(v.updated_at) - now > staleMs) return 'stale';
+  if (v.state === 'error' || v.error_count > 0) return 'error';
+  return v.state;
+}
+function Badge({ label }: { label: string }) { return <span className={`badge ${label}`}>{label}</span>; }
+function Metric({ label, value }: { label: string; value: React.ReactNode }) { return <div className="metric"><span>{label}</span><strong>{value}</strong></div>; }
+
+function App() {
+  const audio = useStatus('audio'), camera = useStatus('camera'), gpio = useStatus('gpio'), session = useStatus('session');
+  const a = audio.value, c = camera.value, g = gpio.value, s = session.value;
+  const [clock, setClock] = useState(Date.now());
+  const [flashes, setFlashes] = useState<number[]>([0,0,0,0]);
+  const prior = useRef<{ session: string; counts: number[] } | null>(null);
+  const preview = usePreview(c?.session_id, c?.latest_sequence);
+  useEffect(() => { const t = setInterval(() => setClock(Date.now()), 100); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    if (!g?.press_counts) return;
+    const last = prior.current;
+    const counts = g.press_counts;
+    if (last?.session === g.session_id) setFlashes(old => counts.map((v, i) => v > (last.counts[i] ?? 0) ? Date.now() + 800 : old[i]));
+    prior.current = { session: g.session_id, counts: [...counts] };
+  }, [g]);
+  const snapshots = { audio, camera, gpio, session };
+  const warnings = Object.entries(snapshots).flatMap(([name, snapshot]) => {
+    const state = health(snapshot, clock);
+    const v = snapshot.value;
+    const messages = ['unavailable','stale','error','stopped'].includes(state) ? [`${name}: ${state}${v?.last_error ? ` — ${v.last_error.message}` : ''}`] : [];
+    if (v && c && name !== 'camera' && v.session_id !== c.session_id) messages.push(`${name}: session mismatch`);
+    return messages;
+  });
+  if (s?.low_space || (s?.free_bytes !== undefined && s.warn_free_bytes !== undefined && s.free_bytes < s.warn_free_bytes)) warnings.push('SSD free space is low');
+  const elapsed = s ? ((s.ended_at ? Date.parse(s.ended_at) : clock) - Date.parse(s.started_at)) / 1000 : 0;
+  const simulated = s?.simulation && Object.entries(s.simulation).filter(([, yes]) => yes).map(([name]) => name);
+  return <main>
+    <header><div><div className="eyebrow">FAMILY ARCHIVE / ACQUISITION STATION</div><h1>{s?.box_id ?? 'Waiting for session'} <span>{s?.session_id ?? 'Connecting to local files…'}</span></h1></div><div className="session-clock">{duration(elapsed)}<small>SESSION ELAPSED</small></div></header>
+    {simulated && simulated.length > 0 && <div className="simulation">SIMULATED SOURCES: {simulated.join(', ')} · Test data</div>}
+    {warnings.length > 0 && <div className="warnings" role="alert">{warnings.join(' · ')}</div>}
+    <div className="layout"><section className="document"><div className="panel-heading"><h2>Document camera</h2><Badge label={health(camera, clock)} /></div><div className="preview">{preview.url ? <img src={preview.url} alt="Latest complete overhead camera capture"/> : <div className="waiting">Waiting for the first complete image<span>Acquisition runs independently of this display.</span></div>}</div><div className="preview-caption"><span>FRAME {num(c?.latest_sequence)} · {c?.width ?? '—'} × {c?.height ?? '—'}</span><span>{c?.last_acquisition_time ?? 'No image timestamp'}{preview.failed ? ' · Preview unavailable; retaining last image' : ''}</span></div></section>
+    <aside><section><div className="panel-heading"><h2>Camera stream</h2><span className="quiet">{c?.simulated ? 'SIMULATED' : 'JPEG'}</span></div><div className="metrics"><Metric label="Observed / set FPS" value={`${num(c?.observed_fps)} / ${num(c?.configured_fps)}`}/><Metric label="Acquired / saved" value={`${num(c?.frames_acquired)} / ${num(c?.frames_finalized)}`}/><Metric label="Dropped / missed cadence" value={`${num(c?.frames_dropped)} / ${num(c?.cadence_missed)}`}/><Metric label="Images saved" value={gb(c?.bytes_finalized)}/></div></section>
+    <section><div className="panel-heading"><h2>Narration audio</h2><Badge label={health(audio, clock)}/></div><p className="device">{a?.device ?? 'Waiting for audio device'}</p><div className="level" aria-label="Audio peak level"><div style={{width: `${a?.peak_dbfs == null ? 0 : Math.max(0, Math.min(100, (a.peak_dbfs+60)/60*100))}%`}}/></div><div className="level-caption"><span>{a?.simulated ? 'SIMULATED' : `${num(a?.sample_rate_hz)} Hz · mono PCM`}</span><span>{a?.peak_dbfs == null ? 'No level' : `${num(a.peak_dbfs)} dBFS`}</span></div><div className="metrics"><Metric label="Audio elapsed" value={a?.elapsed_seconds === undefined ? '—' : duration(a.elapsed_seconds)}/><Metric label="WAV segments" value={num(a?.segments_finalized)}/><Metric label="Lost samples" value={num(a?.lost_samples)}/><Metric label="Queue overflows" value={num(a?.overflows)}/></div></section>
+    <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(gpio, clock)}/></div><div className="buttons">{[0,1,2,3].map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{i+1}</b><span>{g?.buttons?.[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>
+    <section><div className="panel-heading"><h2>Local storage</h2><Badge label={health(session, clock)}/></div><div className="storage">{gb(s?.free_bytes)}<small>FREE</small></div><p className="footnote">Warning {gb(s?.warn_free_bytes)} · Stop {gb(s?.min_free_bytes)}</p></section></aside></div>
+    <footer><span>LOCAL ACQUISITION · ORIGINAL EVIDENCE · UTC TIMESTAMPS</span><span>Read-only monitor · Stop with Ctrl+C in the launcher</span></footer>
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<App/>);

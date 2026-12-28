@@ -1,0 +1,153 @@
+import copy
+import functools
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+
+from station.common import latest, now, publish_new, write_json
+from station.inspect import inspect
+from station.session import capabilities, validate
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Files(unittest.TestCase):
+    def test_immutable_and_atomic(self):
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td)/"file.json"
+            write_json(dest, {"n": 1}, immutable=True)
+            with self.assertRaises(FileExistsError):
+                write_json(dest, {"n": 2}, immutable=True)
+            self.assertEqual(json.loads(dest.read_text()), {"n": 1})
+
+    @unittest.skipUnless(sys.platform == "linux", "POSIX atomic replacement contract")
+    def test_concurrent_readers_and_open_symlink(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            capabilities(root)
+            (root/"monitor").mkdir()
+            (root/"images").mkdir()
+            (root/"images/000001.jpg").write_bytes(b"old")
+            (root/"images/000002.jpg").write_bytes(b"new")
+            latest(root/"monitor", "000001.jpg")
+            with (root/"monitor/latest.jpg").open("rb") as held:
+                latest(root/"monitor", "000002.jpg")
+                self.assertEqual(held.read(), b"old")
+            self.assertEqual((root/"monitor/latest.jpg").read_bytes(), b"new")
+            status = root/"status.json"
+            write_json(status, {"n": 0})
+            errors = []
+            def writer():
+                try:
+                    for n in range(200):
+                        write_json(status, {"n": n})
+                except Exception as exc:
+                    errors.append(exc)
+            t = threading.Thread(target=writer)
+            t.start()
+            while t.is_alive():
+                self.assertIsInstance(json.loads(status.read_text())["n"], int)
+            t.join()
+            self.assertEqual(errors, [])
+
+    def test_invalid_config(self):
+        c = json.loads((ROOT/"config.example.json").read_text())
+        validate(c)
+        for field, value in (("fps", 0), ("queue_frames", 0), ("jpeg_quality", 101)):
+            broken = copy.deepcopy(c)
+            broken["camera"][field] = value
+            with self.assertRaises(ValueError):
+                validate(broken)
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux session contract")
+class CameraIntegration(unittest.TestCase):
+    def session(self, root, delay=0, fps=10, count_size=(320,240)):
+        c = json.loads((ROOT/"config.example.json").read_text())
+        c["camera"].update(width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
+        for sub in ("audio", "images", "gpio", "monitor/status"):
+            (root/sub).mkdir(parents=True)
+        write_json(root/"session.json", {"session_id": "test", "started_at": now()})
+        write_json(root/"config.json", c)
+        return c
+
+    def test_camera_reader_stress_and_sidecars(self):
+        from PIL import Image
+        import io
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root)
+            handler=functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root/"monitor"))
+            server=http.server.ThreadingHTTPServer(("127.0.0.1",0),handler)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            proc=subprocess.Popen([sys.executable,"-m","station.camera","--session",td,"--simulate","--max-frames","15"],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            reads=0
+            try:
+                while proc.poll() is None:
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/latest.jpg",timeout=1) as response:
+                            with Image.open(io.BytesIO(response.read())) as image:
+                                image.load()
+                                self.assertEqual(image.size,(320,240))
+                        reads+=1
+                    except urllib.error.HTTPError as exc:
+                        self.assertEqual(exc.code,404)
+                    time.sleep(.02)
+                self.assertEqual(proc.returncode,0)
+                report=inspect(root)
+                self.assertEqual(report["problems"],[])
+                self.assertEqual(report["counts"]["images"],15)
+                self.assertGreater(reads,5)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate(); proc.wait(timeout=10)
+                server.shutdown();server.server_close();thread.join()
+
+    def test_queue_pressure_and_acquisition_timestamps(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root,delay=300)
+            subprocess.run([sys.executable,"-m","station.camera","--session",td,"--simulate","--max-frames","10"],cwd=ROOT,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            status=json.loads((root/"monitor/status/camera.json").read_text())
+            self.assertGreater(status["frames_dropped"],0)
+            self.assertEqual(status["frames_finalized"]+status["frames_dropped"],status["frames_acquired"])
+            self.assertGreater(status["error_count"],0)
+            self.assertEqual(inspect(root)["problems"],[])
+            side=root/"images/000001.json"
+            acquisition=json.loads(side.read_text())["timestamp"]
+            import datetime as dt
+            at=dt.datetime.fromisoformat(acquisition.replace("Z","+00:00")).timestamp()
+            self.assertGreater(side.stat().st_mtime-at,.25)
+
+    def test_failed_publication_and_orphan_reporting(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root)
+            # Force a write failure after acquisition without requiring root or
+            # changing machine-wide free space.
+            (root/"images").rmdir()
+            (root/"images").write_bytes(b"not a directory")
+            p=subprocess.run([sys.executable,"-m","station.camera","--session",td,"--simulate","--max-frames","2"],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            self.assertNotEqual(p.returncode,0)
+            self.assertEqual(json.loads((root/"monitor/status/camera.json").read_text())["state"],"error")
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root)
+            (root/"images/000001.jpg").write_bytes(b"orphan")
+            (root/"gpio/events.jsonl").write_bytes(b'{"sequence":1')
+            problems=inspect(root)["problems"]
+            self.assertTrue(any("orphan" in p for p in problems))
+            self.assertTrue(any("incomplete trailing" in p for p in problems))
+
+
+if __name__ == "__main__":
+    unittest.main()

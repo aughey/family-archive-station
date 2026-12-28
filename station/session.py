@@ -1,0 +1,256 @@
+"""Lightweight process coordinator. No application HTTP backend."""
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import uuid
+
+from .common import Status, latest, now, publish_new, write_json
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def validate(c):
+    if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
+        raise ValueError("invalid status interval or storage thresholds")
+    a, g, cam = c["audio"], c["gpio"], c["camera"]
+    if not (8000 <= a["sample_rate_hz"] <= 192000 and .001 <= a["segment_seconds"] <= 3600 and 1 <= a["queue_blocks"] <= 4096):
+        raise ValueError("invalid audio configuration")
+    if not (0 < cam["fps"] <= 10 and cam["width"] > 0 and cam["height"] > 0 and 1 <= cam["queue_frames"] <= 16 and 1 <= cam["jpeg_quality"] <= 100):
+        raise ValueError("invalid camera configuration")
+    if len(g["offsets"]) != 4 or len(set(g["offsets"])) != 4 or any(not isinstance(n, int) or n < 0 for n in g["offsets"]) or not 1 <= g["poll_ms"] <= 10 or not 0 <= g["debounce_ms"] <= 1000:
+        raise ValueError("invalid GPIO mapping/debounce")
+    for section in (a, cam):
+        if not 0 <= section["writer_delay_ms"] <= 10000:
+            raise ValueError("invalid writer delay")
+
+
+def capabilities(root: Path):
+    if os.name != "posix":
+        raise RuntimeError("session launcher requires Linux/POSIX symlinks; run on the Pi")
+    probe = root / f".archive-probe-{uuid.uuid4().hex}"
+    probe.mkdir()
+    try:
+        a, b = probe / "a", probe / "b"
+        a.write_bytes(b"first")
+        publish_new(a, b)
+        a.write_bytes(b"second")
+        try:
+            publish_new(a, b)
+        except FileExistsError:
+            pass
+        else:
+            raise RuntimeError("filesystem permits evidence overwrite")
+        link = probe / "link"
+        link.symlink_to("b")
+        held = link.open("rb")
+        try:
+            replacement = probe / "replacement"
+            replacement.symlink_to("a")
+            os.replace(replacement, link)
+            if held.read() != b"first" or link.read_bytes() != b"second":
+                raise RuntimeError("filesystem does not satisfy publication contract")
+        finally:
+            held.close()
+    finally:
+        shutil.rmtree(probe)  # only the newly created, unique probe directory
+
+
+def create_session(root: Path, box: str, c, notes=""):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", box):
+        raise ValueError("box ID must contain only letters, digits, underscore and hyphen")
+    if dt.datetime.now(dt.timezone.utc).year < 2024:
+        raise RuntimeError("system UTC clock is implausible; set it before acquisition")
+    validate(c)
+    root = root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    capabilities(root)
+    if shutil.disk_usage(root).free <= c["min_free_bytes"]:
+        raise RuntimeError("free space below critical threshold")
+    boxdir = root / box
+    boxdir.mkdir(exist_ok=True)
+    base = dt.datetime.now(dt.timezone.utc).strftime("session-%Y%m%dT%H%M%SZ")
+    for suffix in range(10000):
+        session = boxdir / (base + (f"-{suffix:03}" if suffix else ""))
+        try:
+            session.mkdir()
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise RuntimeError("unable to allocate session")
+    for sub in ("audio", "images", "gpio", "monitor/status", "logs"):
+        (session / sub).mkdir(parents=True)
+    shutil.copytree(REPO / "dashboard/dist", session / "monitor", dirs_exist_ok=True)
+    try:
+        version = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        version = "unversioned"
+    metadata = dict(schema_version=1, session_id=session.name, box_id=box, started_at=now(),
+                    ended_at=None, outcome="starting", configuration=c, software=dict(version="0.1.0", commit=version, python=sys.version.split()[0]), notes=notes)
+    write_json(session / "config.json", c, c["durable"], immutable=True)
+    write_json(session / "session.json", metadata, c["durable"])
+    return session, metadata
+
+
+def serve_smoke(session, port):
+    import urllib.request
+    # Check the ordinary static server follows the one intentional archive symlink.
+    probe = session / ".http-probe"
+    probe.write_bytes(b"archive-static-symlink-ok")
+    exposed = session / "monitor/.http-probe"
+    exposed.symlink_to("../.http-probe")
+    try:
+        for _ in range(30):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/.http-probe", timeout=.3) as response:
+                    if response.read() != b"archive-static-symlink-ok":
+                        raise RuntimeError("static symlink smoke test failed")
+                return
+            except OSError:
+                time.sleep(.1)
+        raise RuntimeError("static server did not become ready")
+    finally:
+        exposed.unlink(missing_ok=True)
+        probe.unlink(missing_ok=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--box", required=True)
+    p.add_argument("--config", type=Path, default=REPO / "config.example.json")
+    p.add_argument("--fps", type=float)
+    p.add_argument("--simulate", action="store_true")
+    p.add_argument("--simulate-audio", action="store_true")
+    p.add_argument("--simulate-gpio", action="store_true")
+    p.add_argument("--duration", type=float)
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--notes", default="")
+    args = p.parse_args()
+    c = json.loads(args.config.read_text())
+    if args.fps is not None:
+        c["camera"]["fps"] = args.fps
+    c["simulation"] = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
+    if args.duration is not None and args.duration <= 0:
+        p.error("duration must be positive")
+    # Validate prerequisites before allocating a session.
+    for name in ("audio-capture", "gpio-capture"):
+        if not (REPO / "target/release" / name).is_file():
+            p.error("build the Rust collectors first: cargo build --release --locked")
+    if not (REPO / "dashboard/dist/index.html").is_file():
+        p.error("build dashboard first: cd dashboard && npm ci && npm run build")
+    if not c["simulation"]["gpio"] and not c["gpio"]["chip"]:
+        p.error("set gpio.chip after checking gpioinfo, or use --simulate-gpio")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", args.port))
+    session, meta = create_session(args.root, args.box, c, args.notes)
+    status = Status(session, "session", c)
+    status.data.update(box_id=args.box, session_id=session.name, started_at=meta["started_at"],
+                       min_free_bytes=c["min_free_bytes"], warn_free_bytes=c["warn_free_bytes"], simulation=c["simulation"])
+    stop = False
+    def request_stop(*_):
+        nonlocal stop
+        stop = True
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+    processes = {}
+    logs = []
+    reported = set()
+    failure = None
+    start = time.monotonic()
+    print(f"SESSION={session}\nDashboard: http://127.0.0.1:{args.port}\nCtrl+C stops owned collectors and drains writes.", flush=True)
+    try:
+        commands = {
+            "audio": [str(REPO / "target/release/audio-capture")],
+            "gpio": [str(REPO / "target/release/gpio-capture")],
+            "camera": [sys.executable, "-m", "station.camera"],
+        }
+        for name, command in commands.items():
+            command += ["--session", str(session)]
+            if c["simulation"][name]:
+                command += ["--simulate"]
+            log = (session / "logs" / f"{name}.log").open("ab", buffering=0)
+            logs.append(log)
+            # Separate process sessions prevent terminal Ctrl+C from interrupting
+            # child writers; the launcher sends one explicit graceful signal.
+            processes[name] = subprocess.Popen(command, cwd=REPO, stdout=log, stderr=log, start_new_session=True)
+        log = (session / "logs/http.log").open("ab", buffering=0)
+        logs.append(log)
+        processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", "127.0.0.1", "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
+        serve_smoke(session, args.port)
+        status.data["state"] = "recording"
+        while not stop:
+            free = shutil.disk_usage(session).free
+            status.data.update(free_bytes=free, low_space=free < c["warn_free_bytes"],
+                               process_exits={k: v.poll() for k, v in processes.items()})
+            if free < c["min_free_bytes"]:
+                raise RuntimeError("critical free-space threshold reached; stopping capture")
+            for name, proc in processes.items():
+                if proc.poll() is not None and name not in reported:
+                    reported.add(name)
+                    status.error(f"{name} exited with code {proc.returncode}; other collectors continue")
+                    failure = failure or RuntimeError("one or more processes exited early")
+                if name != "http" and f"ready:{name}" not in reported:
+                    try:
+                        value = json.loads((session / f"monitor/status/{name}.json").read_text())
+                        if value["state"] in ("recording", "error"):
+                            print(f"{name}: {value['state']}" + (" (SIMULATED)" if c["simulation"][name] else ""), flush=True)
+                            reported.add(f"ready:{name}")
+                    except (OSError, ValueError):
+                        pass
+                    if time.monotonic() - start > 15 and f"ready:{name}" not in reported:
+                        status.error(f"{name} has not reported ready after 15 seconds")
+                        reported.add(f"ready:{name}")
+                        failure = failure or RuntimeError("collector readiness timeout")
+            status.tick()
+            if args.duration and time.monotonic() - start >= args.duration:
+                break
+            if all(processes[n].poll() is not None for n in commands):
+                break
+            time.sleep(.05)
+    except BaseException as exc:
+        failure = exc
+        status.error(exc)
+    finally:
+        status.data["state"] = "stopping"
+        status.publish()
+        for name, proc in processes.items():
+            if name != "http" and proc.poll() is None:
+                proc.send_signal(signal.SIGTERM)
+        # Never kill a writing worker on a fixed timeout. Keep status alive while
+        # queues drain; an operator can inspect logs if a device is stuck.
+        while any(proc.poll() is None for name, proc in processes.items() if name != "http"):
+            status.data["free_bytes"] = shutil.disk_usage(session).free
+            status.tick()
+            time.sleep(.1)
+        if "http" in processes and processes["http"].poll() is None:
+            processes["http"].terminate()
+            processes["http"].wait()
+        exits = {name: proc.returncode for name, proc in processes.items()}
+        if any(code != 0 for name, code in exits.items() if name != "http"):
+            failure = failure or RuntimeError("collector failed; inspect logs and status")
+        meta.update(ended_at=now(), outcome="error" if failure else "complete", process_exits=exits)
+        write_json(session / "session.json", meta, c["durable"])
+        status.data.update(state="error" if failure else "stopped", ended_at=meta["ended_at"], process_exits=exits, outcome=meta["outcome"])
+        status.publish()
+        for log in logs:
+            log.close()
+        print(f"Stopped: {meta['outcome']} — {session}", flush=True)
+    if failure:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

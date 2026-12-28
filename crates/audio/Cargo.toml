@@ -1,0 +1,15 @@
+[package]
+name = "audio-capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+archive-common.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+clap.workspace = true
+cpal = "0.15.3"
+hound = "3.5"
+crossbeam-channel = "0.5"
