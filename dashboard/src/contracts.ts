@@ -36,6 +36,16 @@ export interface Streams { audio: Audio; camera: Camera; gpio: Gpio; session: Se
 export function validCommon(value: unknown, name: string): value is Common {
   if (!value || typeof value !== 'object') return false;
   const v = value as Partial<Common>;
+  const fields = value as Record<string, unknown>;
+  if (fields.last_error !== null && fields.last_error !== undefined) {
+    if (typeof fields.last_error !== 'object' || typeof (fields.last_error as Record<string, unknown>).message !== 'string') return false;
+  }
+  for (const key of ['buttons', 'initial_states']) {
+    if (fields[key] !== undefined && (!Array.isArray(fields[key]) || fields[key].length !== 4 || !fields[key].every((v: unknown) => typeof v === 'boolean'))) return false;
+  }
+  for (const key of ['press_counts', 'release_counts']) {
+    if (fields[key] !== undefined && (!Array.isArray(fields[key]) || fields[key].length !== 4 || !fields[key].every((v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0))) return false;
+  }
   return v.schema_version === 1 && v.collector === name && typeof v.session_id === 'string'
     && typeof v.started_at === 'string' && Number.isFinite(Date.parse(v.started_at))
     && typeof v.updated_at === 'string' && Number.isFinite(Date.parse(v.updated_at))

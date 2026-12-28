@@ -443,4 +443,40 @@ mod tests {
         fs::remove_dir_all(dir)?;
         Ok(())
     }
+
+    #[test]
+    fn lost_blocks_split_files_and_reanchor() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("archive-gap-test-{}", std::process::id()));
+        fs::create_dir_all(dir.join("audio"))?;
+        let mut c: Config = serde_json::from_str(include_str!("../../../config.example.json"))?;
+        c.audio.sample_rate_hz = 100;
+        c.audio.segment_seconds = 60.0;
+        let args = Args {
+            session: dir.clone(),
+            simulate: true,
+            duration: None,
+        };
+        let mut w = Writer::new(&args, &c)?;
+        let at = Utc::now();
+        w.block(Block {
+            at,
+            samples: vec![1; 20],
+            offset: 0,
+        })?;
+        let later = at + chrono::Duration::seconds(3);
+        w.block(Block {
+            at: later,
+            samples: vec![2; 20],
+            offset: 40,
+        })?;
+        w.finish()?;
+        let first: Value = serde_json::from_slice(&fs::read(dir.join("audio/000001.json"))?)?;
+        let second: Value = serde_json::from_slice(&fs::read(dir.join("audio/000002.json"))?)?;
+        assert_eq!(first["sample_count"], 20);
+        assert_eq!(first["discontinuities"][0]["lost_samples"], 20);
+        assert_eq!(second["start_time"], stamp(later));
+        assert_eq!(second["discontinuities"][0]["lost_samples"], 20);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 }

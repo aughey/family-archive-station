@@ -61,7 +61,10 @@ function usePreview(session: string | undefined, sequence: number | null | undef
         // Decode before replacing the last good image.
         const bitmap = await createImageBitmap(blob);
         bitmap.close();
-        if (active && key === wanted.current) {
+        // Serialized downloads cannot overtake each other. A newer requested
+        // sequence may arrive while downloading; still show this complete image
+        // to avoid starvation on slow links, unless the session changed.
+        if (active && key.split(':')[0] === wanted.current.split(':')[0]) {
           const next = URL.createObjectURL(blob);
           const old = current.current;
           current.current = next; setUrl(next); setFailed(false); shown = key;

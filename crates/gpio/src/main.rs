@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::Result;
 use archive_common::*;
 use clap::Parser;
 use serde_json::json;
@@ -96,7 +96,7 @@ fn run(args: &Args, c: &Config, s: &mut Status) -> Result<()> {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            bail!("GPIO hardware requires Linux; use --simulate");
+            anyhow::bail!("GPIO hardware requires Linux; use --simulate");
         }
     };
     // Refuse an existing log: restart in a new session and preserve partial lines.
