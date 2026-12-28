@@ -35,6 +35,7 @@ class Coordinator(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
+        self.port=port
         return subprocess.Popen([sys.executable,"-m","station.session","--root",str(root/"captures"),"--box","TEST","--config",str(config),"--simulate","--duration",str(seconds),"--port",str(port)],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
     def wait_session(self, root, proc):
@@ -126,7 +127,9 @@ class Coordinator(unittest.TestCase):
                 # The real static server must be listening on all IPv4 addresses.
                 # Linux's TCP table represents that address as 00000000.
                 with open(f"/proc/{s['process_ids']['http']}/net/tcp") as tcp:
-                    self.assertTrue(any(row.split()[1].startswith("00000000:") and row.split()[3]=="0A" for row in tcp.readlines()[1:]))
+                    self.assertTrue(any(row.split()[1]==f"00000000:{self.port:04X}" and row.split()[3]=="0A" for row in tcp.readlines()[1:]))
+                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/",timeout=2) as response:
+                    self.assertIn(b'id="root"',response.read())
                 proc.wait(timeout=20)
                 self.assertEqual(proc.returncode,0)
             finally:
