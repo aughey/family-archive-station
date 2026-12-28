@@ -1,5 +1,59 @@
-# Validation
+# Measured validation — 2026-12-28
 
-Implementation and hardware testing are in progress. Results below will be replaced with measured outcomes before the implementation is finalized.
+Source: repository commits and the [commissioning issue](https://github.com/aughey/family-archive-station/issues/1). Original captures and logs remain private on the Pi, outside Git. This report distinguishes working capture/file handling from hardware acceptance still requiring commissioning.
 
-The development host is Windows. The target available for testing is a Raspberry Pi 4, aarch64 Raspberry Pi OS / Debian 13, with an IMX477 camera. Picamera2 is present. Initial ALSA enumeration found no capture device; Bluetooth microphone pairing is being handled with the operator. Physical button wiring and acoustic/visual alignment are not yet verified.
+## Target actually available
+
+Raspberry Pi 4 Model B Rev 1.1, 2 GB RAM, aarch64 Debian 13 / Raspberry Pi OS, kernel 6.12.75+rpt-rpi-v8, Picamera2 with IMX477 at 4056×3040. The only mounted storage was a 32 GB SD card; the planned SSD was **not available**. Camera lens focus was not calibrated, so these are throughput/file-integrity captures, not a document legibility test. No physical buttons are wired (confirmed by the operator).
+
+DJI Mic Mini connected via Bluetooth HFP/mSBC. A process-specific ALSA configuration and user-local `pipewire-alsa` plugin exposed its source as `archive` to CPAL. The existing SDR audio configuration was preserved. The stream opened as 44,100 Hz mono signed 16-bit WAV; Bluetooth's native bandwidth is lower and PipeWire converts to the application rate. This does not make it a native 44.1 kHz microphone. See [audio device notes](audio-devices.md).
+
+## Automated checks
+
+- **Pi:** six Rust tests passed, including no-clobber evidence publication, concurrent JSON readers, boundary-exact WAV rotation, offset timestamps, explicitly split/marked gaps and button bounce/hold/overlap logic.
+- **Pi:** nine Python tests passed, including concurrent HTTP JPEG decode via the preview symlink, old open descriptors surviving link replacement, 300 ms delayed writing with acquisition timestamps, queue saturation/drop accounting, write failure/orphan/partial-JSONL reporting, config/storage refusal, graceful finalization, new-session allocation and independent collector/server operation.
+- **Browser:** real live preview rendered, audio/camera metrics and low-storage/error warnings displayed, and reload recovered live status and preview while acquisition continued.
+- **Build:** React/TypeScript/Vite production build passed. GitHub Actions runs Linux formatting, Rust tests, release build, Python tests and dashboard build. Windows additionally passed five Rust tests and the two portable Python tests; Linux-only checks are explicitly skipped there.
+
+The process-independence test terminates only the test session's HTTP server and then its audio recorder; camera capture continues, and the launcher reports the early exits. The low-space test refuses startup at a mocked critical threshold; actual disk exhaustion and power-cut durability were not tested.
+
+## Real audio
+
+The first 130-second combined capture used a 128-block queue and reported one overflow episode: 31 blocks / 58,329 samples (about 1.32 s). The current default is a bounded 512-block queue. The repeat real microphone/camera/GPIO-read session reported **zero overflows, zero lost samples and zero device errors**:
+
+| WAV | Samples | Duration | Sidecar gaps |
+|---|---:|---:|---|
+| 000001.wav | 2,646,000 | 60.000000 s | none |
+| 000002.wav | 2,646,000 | 60.000000 s | none |
+| 000003.wav | 432,740 | 9.812698 s | none |
+
+All three headers open correctly; header counts, rates and sidecar durations agree. All 5,724,740 acquired samples were finalized. PCM was nonzero and the live level meter responded. Speech intelligibility, physical Bluetooth latency and continuity at the acoustic source were not independently assessed. Backend/virtual-source behavior may mask upstream Bluetooth problems, so disconnect/reconnect testing is still required.
+
+## Real camera
+
+Every successfully published frame retains the full 4056×3040 image at JPEG quality 95. A missing scheduled interval is reported separately from a selected frame rejected by the bounded writer queue. The configured cadence was **not sustained in all runs on this SD-card setup**.
+
+| Run | Set fps | Selected / saved | Queue drops | Missed intervals | Saved-frame interval rate | Mean JPEG |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial 100-frame run, compilation load | 2 | 100 / 100 | 0 | 16 | 1.767 fps | 2.600 MB |
+| First combined 130 s session | 2 | 216 / 216 | 0 | 38 | 1.719 fps | 2.600 MB |
+| Buffered combined session, inspection/test load | 2 | 212 / 212 | 0 | 46 | collector observed 1.628 fps | 2.595 MB |
+| Updated copied-array worker, 100 selected frames | 5 | 100 / 60 | 40 | 29 | 2.434 fps | 2.603 MB |
+| Updated worker, sensor streaming at 5 fps | 2 | 100 / 100 | 0 | 10 | 1.889 fps | 2.607 MB |
+
+The 5 fps run took 27.319 s including initialization/drain, and observed selected-frame acquisition was 3.785 fps before queue drops. Its 60 published sidecar timestamps span 24.235 s. It is a failed 5 fps throughput target, with all losses visible. Ten fps was not tested and is not promised.
+
+The follow-up 2 fps run had a 52.395 s saved-frame timestamp span and took 55.852 s including startup/drain. Sensor `FrameRate: 5` is independent of the still selection cadence. This improves overhead but does not eliminate SD-card scheduling stalls. No OS-wide tuning or existing-service shutdown was used to improve these numbers.
+
+The inspector decoded every finalized image in both 100-saved-frame runs, the first combined session and the updated 5 fps run; it found matching dimensions/sidecars and reported no incomplete files or orphan evidence. Decoding is CPU intensive and should run after capture when benchmarking.
+
+## Remaining acceptance work
+
+1. Mount the actual SSD and repeat 100-frame benchmarks without compilation, inspection or unrelated test load. Measure sustainable cadence and disk growth; select a rate based on those results. On the current SD card, requested 5 fps is unsuitable.
+2. Focus the manual lens and calibrate lighting/exposure before archiving actual documents.
+3. Wire four active-low buttons after checking the chip/offset mapping. Real `/dev/gpiochip0` line access and released-state reads worked; physical bounce, press/release and overlapping transitions are untested.
+4. Perform visible clap + microphone + button alignment with an operator. The 0.1–1 s target remains unverified; software timestamp tests do not establish physical alignment.
+5. Test actual microphone removal/disconnection and source recovery behavior, runtime low-space exhaustion on a disposable filesystem, and optional durable mode under a controlled power-cut test if needed.
+6. Confirm speech intelligibility and an entirely offline session on the Pi. Capture uses local files and localhost HTTP only, but the SSH network was intentionally left connected during remote validation.
+
+The station reports `complete_with_errors` and launcher exit code 1 when capture errors occurred, even when shutdown drained correctly. File integrity and a clean stop do not imply that cadence/alignment requirements passed.

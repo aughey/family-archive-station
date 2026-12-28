@@ -34,7 +34,7 @@ sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json
 
 Open <http://127.0.0.1:8080> on the Pi. Over SSH use `ssh -L 8080:127.0.0.1:8080 user@pi` and that same local URL. The ordinary Python static server binds only to localhost, serves `monitor/`, and intentionally follows the latest-image symlink. No write endpoints exist. Camera and audio status identify simulated sources plainly.
 
-Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes GPIO events and updates session outcome. The monitor server exits afterward. A failed collector does not stop the others; its status/error and process exit are reported. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
+Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes GPIO events and updates session outcome. The monitor server exits afterward. A failed collector does not stop the others; its status/error and process exit are reported. A clean shutdown with capture errors produces `complete_with_errors` and exit code 1; it does not claim a gap-free success. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
 
 Each start allocates a new sortable session under the box. Collector restarts are intended to use a new session. Audio/image numbering also skips existing evidence and numbered crash remnants. GPIO refuses an existing log rather than appending to a partial trailing line. Never run two instances of the same collector in one session.
 
@@ -63,7 +63,7 @@ See [the EPD](archive-acquisition-epd.md) and [file contracts](docs/contracts.md
 
 Set `durable: true` to fsync finalized files and containing directories, plus each flushed GPIO event. The default closes/flushes files for atomic visibility but does not guarantee survival of sudden power loss. Even durable mode does not make a binary and sidecar one transaction. In-progress audio, queued frames and buffered hardware samples can be lost on power failure.
 
-`python3 -m station.inspect "$SESSION"` checks WAV sample counts/durations, JPEG decode/dimensions, orphan binaries/sidecars, preserved temporaries and GPIO sequences/trailing partial lines. It reports findings without modifying anything. Recover crash remnants separately into new files; never reinterpret `.part` as automatically finalized evidence. The launcher preserves interrupted sessions and creates a fresh one on restart.
+`python3 -m station.inspect "$SESSION"` checks WAV sample counts/durations, JPEG decode/dimensions, orphan binaries/sidecars, preserved temporaries and GPIO sequences/trailing partial lines. It reports findings without modifying anything. Its finalized-image interval rate is calculated from published sidecars; the separate observed acquisition rate and drop/missed-cadence counters come from the recorder status. JPEG decoding is CPU intensive: run inspection after capture when benchmarking, so it does not compete with acquisition. Recover crash remnants separately into new files; never reinterpret `.part` as automatically finalized evidence. The launcher preserves interrupted sessions and creates a fresh one on restart.
 
 After clean stop, back up the **entire session** (including symlinks) to a separate local disk:
 
@@ -83,4 +83,13 @@ cd dashboard && npm ci && npm run build
 
 Linux tests stress concurrent atomic reads, HTTP symlink JPEG decoding, queue pressure, acquisition-before-write timestamps, no-overwrite publication, audio rotation and debounce including held and overlapping inputs. [Hardware smoke test](docs/hardware-smoke.md) covers physical alignment, sustainable cadence and device loss. [Validation report](docs/validation.md) records actual measured results and outstanding checks. CI performs build/contract tests on Linux.
 
-The approximate correlation target is 0.1–1 second, using callback/handoff UTC timestamps, not a calibrated multi-device clock. Bluetooth introduces additional capture latency; measure physical alignment before relying on it. Camera 5/10 fps must be measured on the target Pi and storage. There is no automatic document interpretation or button meaning.
+The approximate correlation target is 0.1–1 second, using callback/handoff UTC timestamps, not a calibrated multi-device clock. Bluetooth introduces additional capture latency; measure physical alignment before relying on it. See [audio device setup](docs/audio-devices.md) for Bluetooth/ALSA configuration. Camera 5/10 fps must be measured on the target Pi and storage. There is no automatic document interpretation or button meaning.
+
+For a bounded camera-only benchmark (captures remain in the selected private root):
+
+```sh
+python3 -m station.benchmark --root /mnt/archive-tests --fps 2 --frames 100
+python3 -m station.benchmark --root /mnt/archive-tests --fps 5 --frames 100
+```
+
+It inspects every finalized image and writes a local `benchmark.json`. Selected frames that exceed encoding/storage throughput are explicitly dropped and counted; a benchmark with drops or missed cadence is marked `complete_with_errors`. A valid-file report alone does not mean the requested cadence was sustained.

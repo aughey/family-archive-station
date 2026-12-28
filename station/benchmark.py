@@ -37,7 +37,7 @@ def main():
     write_json(session/"session.json", metadata, c["durable"])
     write_json(session/"benchmark.json", report)
     print(json.dumps(report, indent=2))
-    raise SystemExit(result.returncode or bool(report["problems"]))
+    raise SystemExit(0 if outcome == "complete" else 1)
 
 
 if __name__ == "__main__":

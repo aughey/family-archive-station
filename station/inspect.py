@@ -66,8 +66,11 @@ def inspect(session: Path):
     elapsed = (max(camera_times) - min(camera_times)).total_seconds() if len(camera_times) > 1 else 0
     camera_status_path = session / "monitor/status/camera.json"
     camera_status = json.loads(camera_status_path.read_text()) if camera_status_path.exists() else {}
-    return dict(session_id=session.name, counts=counts, image_acquisition_span_seconds=elapsed,
-                image_acquisition_fps=(len(camera_times)-1)/elapsed if elapsed else None,
+    return dict(session_id=session.name, counts=counts, finalized_image_span_seconds=elapsed,
+                finalized_image_interval_fps=(len(camera_times)-1)/elapsed if elapsed else None,
+                frames_acquired=camera_status.get("frames_acquired"),
+                observed_acquisition_fps=camera_status.get("observed_fps"),
+                collector_elapsed_seconds=camera_status.get("elapsed_seconds"),
                 image_bytes=sizes, average_jpeg_bytes=sizes/len(camera_times) if camera_times else None,
                 frames_dropped=camera_status.get("frames_dropped"), cadence_missed=camera_status.get("cadence_missed"),
                 problems=problems)

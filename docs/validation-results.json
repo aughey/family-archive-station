@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-28",
+  "hardware": {"model": "Raspberry Pi 4 Model B", "ram_gb": 2, "camera": "IMX477", "image_size": [4056, 3040], "test_storage": "32 GB SD card", "microphone": "DJI Mic Mini Bluetooth HFP/mSBC through PipeWire/ALSA", "physical_buttons_wired": false},
+  "automated": {"pi_rust_tests_passed": 6, "pi_python_tests_passed": 9, "dashboard_build_passed": true, "live_preview_verified": true, "browser_reload_verified": true},
+  "buffered_real_audio": {"sample_rate_hz": 44100, "channels": 1, "bits_per_sample": 16, "segment_sample_counts": [2646000, 2646000, 432740], "samples_acquired": 5724740, "samples_finalized": 5724740, "lost_samples": 0, "queue_overflows": 0, "device_errors": 0, "queue_blocks": 512},
+  "camera_runs": [
+    {"label": "initial_loaded", "configured_fps": 2, "frames_acquired": 100, "frames_finalized": 100, "queue_drops": 0, "cadence_missed": 16, "finalized_interval_fps": 1.767131356764186, "average_jpeg_bytes": 2600172.93, "decode_problems": 0},
+    {"label": "updated_worker_5fps", "configured_fps": 5, "frames_acquired": 100, "frames_finalized": 60, "queue_drops": 40, "cadence_missed": 29, "observed_acquisition_fps": 3.784700223452375, "finalized_interval_fps": 2.4344955642665567, "collector_elapsed_seconds": 27.319302194, "average_jpeg_bytes": 2602503.933333333, "decode_problems": 0},
+    {"label": "updated_worker_2fps_sensor5", "configured_fps": 2, "sensor_fps": 5, "frames_acquired": 100, "frames_finalized": 100, "queue_drops": 0, "cadence_missed": 10, "finalized_interval_fps": 1.8894932722588031, "collector_elapsed_seconds": 55.851596021, "average_jpeg_bytes": 2607328.56, "decode_problems": 0}
+  ],
+  "unverified": ["SSD throughput", "physical GPIO transitions", "physical cross-stream alignment", "speech intelligibility", "microphone disconnect behavior", "power-cut durability", "fully disconnected offline operation"]
+}

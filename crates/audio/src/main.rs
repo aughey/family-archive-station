@@ -130,6 +130,7 @@ struct Writer {
     expected: u64,
     pending: Vec<Value>,
     finalized: u64,
+    last_finalized: Option<u64>,
     samples: u64,
     bytes: u64,
 }
@@ -146,6 +147,7 @@ impl Writer {
             expected: 0,
             pending: vec![],
             finalized: 0,
+            last_finalized: None,
             samples: 0,
             bytes: 0,
         })
@@ -170,6 +172,7 @@ impl Writer {
                 self.durable,
             )?;
             self.finalized += 1;
+            self.last_finalized = Some(s.sequence);
             self.samples += s.count;
             self.bytes += fs::metadata(dest)?.len();
         }
@@ -239,11 +242,7 @@ impl Writer {
         s.data["elapsed_seconds"] =
             json!(c.acquired.load(Ordering::Relaxed) as f64 / self.config.sample_rate_hz as f64);
         s.data["current_segment"] = json!(self.segment.as_ref().map(|v| v.sequence));
-        s.data["last_segment"] = json!(if self.finalized > 0 {
-            Some(self.next - 1)
-        } else {
-            None
-        });
+        s.data["last_segment"] = json!(self.last_finalized);
         s.data["peak_dbfs"] = json!(peak);
         s.data["overflows"] = json!(c.overflows.load(Ordering::Relaxed));
         s.data["lost_samples"] = json!(c.lost.load(Ordering::Relaxed));
@@ -426,6 +425,7 @@ mod tests {
         })?;
         w.finish()?;
         let mut combined = vec![];
+        assert_eq!(w.last_finalized, Some(3));
         for (i, count) in [(1, 60), (2, 60), (3, 15)] {
             let mut r = hound::WavReader::open(dir.join(format!("audio/{i:06}.wav")))?;
             assert_eq!(r.duration(), count);

@@ -70,7 +70,7 @@ def capabilities(root: Path):
 def create_session(root: Path, box: str, c, notes=""):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", box):
         raise ValueError("box ID must contain only letters, digits, underscore and hyphen")
-    if dt.datetime.now(dt.timezone.utc).year < 2024:
+    if not 2024 <= dt.datetime.now(dt.timezone.utc).year <= 2100:
         raise RuntimeError("system UTC clock is implausible; set it before acquisition")
     validate(c)
     root = root.expanduser().resolve()
