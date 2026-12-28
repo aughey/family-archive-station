@@ -57,3 +57,7 @@ The inspector decoded every finalized image in both 100-saved-frame runs, the fi
 6. Confirm speech intelligibility and an entirely offline session on the Pi. Capture uses local files and localhost HTTP only, but the SSH network was intentionally left connected during remote validation.
 
 The station reports `complete_with_errors` and launcher exit code 1 when capture errors occurred, even when shutdown drained correctly. File integrity and a clean stop do not imply that cadence/alignment requirements passed.
+
+## Remote monitor follow-up
+
+LAN access was added through `--bind` or configuration `monitor.bind`. The commissioned Pi profile uses `0.0.0.0`; the sample remains loopback-only. All eleven Python tests passed, including the exact wildcard listening address and a real HTTP response. A separate simulated session was accessed from the Windows development machine over the Pi's LAN address and `picam.local`: the dashboard, session status and complete latest JPEG each returned HTTP 200. No SSH tunnel was used. On that client, `hackrf` was an SSH alias and did not resolve as a browser hostname; using that exact short name requires a DNS or hosts-file mapping.
