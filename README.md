@@ -18,6 +18,22 @@ cd ..
 cp config.example.json config.local.json
 ```
 
+If `alsa-sys` says `alsa.pc` is missing, install the development package (the ALSA runtime alone is insufficient):
+
+```sh
+sudo apt-get install libasound2-dev pkg-config
+cargo build --release --locked
+```
+
+On the commissioned Pi, development files were unpacked under `~/archive-build-deps` without installing system packages. Configure that existing user-local dependency once per checkout:
+
+```sh
+python3 scripts/configure-local-alsa.py --prefix "$HOME/archive-build-deps"
+cargo build --release --locked
+```
+
+The helper validates the headers and library, creates a relocated ALSA-only pkg-config record under ignored `local/build/`, and writes ignored `.cargo/config.toml`. Cargo then finds it in fresh shells without manual exports. Existing custom Cargo configuration is preserved; the helper refuses to replace it. An explicitly set `PKG_CONFIG_PATH` still takes precedence. This build configuration is separate from `local/audio-env.sh`, which selects the Bluetooth input at runtime. See [Cargo's project configuration](https://doc.rust-lang.org/cargo/reference/config.html#env).
+
 Keep site configuration under `local/` instead if it contains private notes. The `local/`, `captures/`, and `sessions/` directories are ignored. Archive roots should live outside this repository. Do not force-add captures, logs or session files to Git.
 
 ## Configure and start
