@@ -30,6 +30,7 @@ export interface Session extends Common {
   process_ids?: Record<string, number>;
   collector_error_counts?: Record<string, number>;
   simulation?: Record<string, boolean>;
+  enabled_collectors?: Array<'audio' | 'camera' | 'gpio'>;
 }
 export interface Streams { audio: Audio; camera: Camera; gpio: Gpio; session: Session }
 
@@ -39,6 +40,7 @@ export function validCommon(value: unknown, name: string): value is Common {
   if (!value || typeof value !== 'object') return false;
   const v = value as Partial<Common>;
   const fields = value as Record<string, unknown>;
+  if (fields.enabled_collectors !== undefined && (!Array.isArray(fields.enabled_collectors) || !fields.enabled_collectors.every((v: unknown) => typeof v === 'string' && ['audio', 'camera', 'gpio'].includes(v)))) return false;
   if (fields.last_error !== null && fields.last_error !== undefined) {
     if (typeof fields.last_error !== 'object' || typeof (fields.last_error as Record<string, unknown>).message !== 'string') return false;
   }

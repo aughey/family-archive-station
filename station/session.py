@@ -22,16 +22,22 @@ from .common import Status, latest, now, publish_new, write_json
 REPO = Path(__file__).resolve().parent.parent
 
 
+def gpio_enabled(c):
+    return c.get("gpio", {}).get("enabled", False)
+
+
 def validate(c):
     if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
         raise ValueError("invalid status interval or storage thresholds")
-    a, g, cam = c["audio"], c["gpio"], c["camera"]
+    a, cam = c["audio"], c["camera"]
     if not (8000 <= a["sample_rate_hz"] <= 192000 and .001 <= a["segment_seconds"] <= 3600 and 1 <= a["queue_blocks"] <= 4096):
         raise ValueError("invalid audio configuration")
     if not (0 < cam["fps"] <= 10 and cam["width"] > 0 and cam["height"] > 0 and 1 <= cam["queue_frames"] <= 16 and 1 <= cam["jpeg_quality"] <= 100):
         raise ValueError("invalid camera configuration")
-    if len(g["offsets"]) != 4 or len(set(g["offsets"])) != 4 or any(not isinstance(n, int) or n < 0 for n in g["offsets"]) or not 1 <= g["poll_ms"] <= 10 or not 0 <= g["debounce_ms"] <= 1000:
-        raise ValueError("invalid GPIO mapping/debounce")
+    if gpio_enabled(c):
+        g = c["gpio"]
+        if len(g["offsets"]) != 4 or len(set(g["offsets"])) != 4 or any(not isinstance(n, int) or n < 0 for n in g["offsets"]) or not 1 <= g["poll_ms"] <= 10 or not 0 <= g["debounce_ms"] <= 1000:
+            raise ValueError("invalid GPIO mapping/debounce")
     for section in (a, cam):
         if not 0 <= section["writer_delay_ms"] <= 10000:
             raise ValueError("invalid writer delay")
@@ -91,7 +97,10 @@ def create_session(root: Path, box: str, c, notes=""):
             continue
     else:
         raise RuntimeError("unable to allocate session")
-    for sub in ("audio", "images", "gpio", "monitor/status", "logs"):
+    subdirs = ["audio", "images", "monitor/status", "logs"]
+    if gpio_enabled(c):
+        subdirs.append("gpio")
+    for sub in subdirs:
         (session / sub).mkdir(parents=True)
     shutil.copytree(REPO / "dashboard/dist", session / "monitor", dirs_exist_ok=True)
     try:
@@ -136,12 +145,17 @@ def main():
     p.add_argument("--simulate", action="store_true")
     p.add_argument("--simulate-audio", action="store_true")
     p.add_argument("--simulate-gpio", action="store_true")
+    p.add_argument("--gpio", action=argparse.BooleanOptionalAction, default=None,
+                   help="enable/disable button recording; defaults to config gpio.enabled (false)")
     p.add_argument("--duration", type=float)
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--bind", help="monitor IPv4 bind address; 0.0.0.0 enables LAN access (overrides config monitor.bind)")
     p.add_argument("--notes", default="")
     args = p.parse_args()
     c = json.loads(args.config.read_text())
+    g = c.setdefault("gpio", {})
+    g["enabled"] = args.gpio if args.gpio is not None else (args.simulate_gpio or g.get("enabled", False))
+    enabled_collectors = ["audio", "camera"] + (["gpio"] if gpio_enabled(c) else [])
     try:
         bind = str(ipaddress.IPv4Address(args.bind or c.get("monitor", {}).get("bind", "127.0.0.1")))
     except ipaddress.AddressValueError:
@@ -149,23 +163,25 @@ def main():
     c.setdefault("monitor", {})["bind"] = bind
     if args.fps is not None:
         c["camera"]["fps"] = args.fps
-    c["simulation"] = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
+    simulated = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
+    c["simulation"] = {name: simulated[name] for name in enabled_collectors}
     if args.duration is not None and args.duration <= 0:
         p.error("duration must be positive")
     # Validate prerequisites before allocating a session.
-    for name in ("audio-capture", "gpio-capture"):
+    binaries = ["audio-capture"] + (["gpio-capture"] if gpio_enabled(c) else [])
+    for name in binaries:
         if not (REPO / "target/release" / name).is_file():
             p.error("build the Rust collectors first: cargo build --release --locked")
     if not (REPO / "dashboard/dist/index.html").is_file():
         p.error("build dashboard first: cd dashboard && npm ci && npm run build")
-    if not c["simulation"]["gpio"] and not c["gpio"]["chip"]:
-        p.error("set gpio.chip after checking gpioinfo, or use --simulate-gpio")
+    if gpio_enabled(c) and not c["simulation"]["gpio"] and not c["gpio"].get("chip"):
+        p.error("set gpio.chip after checking gpioinfo, or use --no-gpio (or --simulate-gpio for testing)")
     with socket.socket() as sock:
         sock.bind((bind, args.port))
     session, meta = create_session(args.root, args.box, c, args.notes)
     status = Status(session, "session", c)
     status.data.update(box_id=args.box, session_id=session.name, started_at=meta["started_at"],
-                       min_free_bytes=c["min_free_bytes"], warn_free_bytes=c["warn_free_bytes"], simulation=c["simulation"])
+                       min_free_bytes=c["min_free_bytes"], warn_free_bytes=c["warn_free_bytes"], simulation=c["simulation"], enabled_collectors=enabled_collectors)
     stop = False
     def request_stop(*_):
         nonlocal stop
@@ -181,7 +197,7 @@ def main():
     last_health_check = 0
 
     def check_capture_errors():
-        for name in ("audio", "camera", "gpio"):
+        for name in enabled_collectors:
             try:
                 value = json.loads((session / f"monitor/status/{name}.json").read_text())
                 count = int(value.get("error_count", 0))
@@ -197,9 +213,10 @@ def main():
     try:
         commands = {
             "audio": [str(REPO / "target/release/audio-capture")],
-            "gpio": [str(REPO / "target/release/gpio-capture")],
             "camera": [sys.executable, "-m", "station.camera"],
         }
+        if gpio_enabled(c):
+            commands["gpio"] = [str(REPO / "target/release/gpio-capture")]
         for name, command in commands.items():
             command += ["--session", str(session)]
             if c["simulation"][name]:

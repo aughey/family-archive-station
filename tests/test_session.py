@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -27,16 +28,17 @@ class Coordinator(unittest.TestCase):
         c["warn_free_bytes"]=0
         c["audio"]["segment_seconds"]=.5
         c["camera"].update(width=320,height=240,fps=5)
+        c["gpio"]["enabled"]=True
         path=root/"test-config.json"
         path.write_text(json.dumps(c))
         return path,c
 
-    def launch(self, root, config, seconds):
+    def launch(self, root, config, seconds, extra_args=(), repo=ROOT):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
         self.port=port
-        return subprocess.Popen([sys.executable,"-m","station.session","--root",str(root/"captures"),"--box","TEST","--config",str(config),"--simulate","--duration",str(seconds),"--port",str(port)],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        return subprocess.Popen([sys.executable,"-m","station.session","--root",str(root/"captures"),"--box","TEST","--config",str(config),"--simulate","--duration",str(seconds),"--port",str(port),*extra_args],cwd=repo,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
     def wait_session(self, root, proc):
         deadline=time.monotonic()+12
@@ -132,6 +134,50 @@ class Coordinator(unittest.TestCase):
                     self.assertIn(b'id="root"',response.read())
                 proc.wait(timeout=20)
                 self.assertEqual(proc.returncode,0)
+            finally:
+                self.cleanup(proc)
+
+    def test_audio_camera_only_without_gpio_config_or_binary(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,c=self.config(root)
+            del c["gpio"]
+            config.write_text(json.dumps(c))
+            isolated=root/"app"
+            shutil.copytree(ROOT/"station",isolated/"station",ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT/"dashboard/dist",isolated/"dashboard/dist")
+            (isolated/"target/release").mkdir(parents=True)
+            shutil.copy2(ROOT/"target/release/audio-capture",isolated/"target/release/audio-capture")
+            proc=self.launch(root,config,3,repo=isolated)
+            try:
+                session,s=self.wait_session(root,proc)
+                self.assertEqual(s["enabled_collectors"],["audio","camera"])
+                self.assertEqual(set(s["process_ids"]),{"audio","camera","http"})
+                proc.wait(timeout=20)
+                self.assertEqual(proc.returncode,0)
+                self.assertFalse((session/"gpio").exists())
+                self.assertFalse((session/"monitor/status/gpio.json").exists())
+                self.assertFalse((session/"logs/gpio.log").exists())
+                report=inspect(session)
+                self.assertEqual(report["problems"],[])
+                self.assertGreater(report["counts"]["audio"],0)
+                self.assertGreater(report["counts"]["images"],0)
+            finally:
+                self.cleanup(proc)
+
+    def test_no_gpio_flag_overrides_enabled_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,c=self.config(root)
+            c["gpio"].update(chip="/dev/nonexistent-gpio-chip",poll_ms=0)
+            config.write_text(json.dumps(c))
+            proc=self.launch(root,config,3,extra_args=("--no-gpio",))
+            try:
+                session,s=self.wait_session(root,proc)
+                self.assertNotIn("gpio",s["process_ids"])
+                proc.wait(timeout=20)
+                self.assertEqual(proc.returncode,0)
+                self.assertFalse(json.loads((session/"config.json").read_text())["gpio"]["enabled"])
             finally:
                 self.cleanup(proc)
 

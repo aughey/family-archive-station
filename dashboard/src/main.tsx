@@ -8,9 +8,10 @@ type Snapshot<T> = { value: T | null; failed: boolean };
 const interval = 250;
 const staleMs = Math.max(1000, Number(new URLSearchParams(location.search).get('stale_ms')) || 3000);
 
-function useStatus<K extends Name>(name: K): Snapshot<Streams[K]> {
+function useStatus<K extends Name>(name: K, enabled = true): Snapshot<Streams[K]> {
   const [snapshot, set] = useState<Snapshot<Streams[K]>>({ value: null, failed: false });
   useEffect(() => {
+    if (!enabled) { set({ value: null, failed: false }); return; }
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController | null = null;
@@ -33,7 +34,7 @@ function useStatus<K extends Name>(name: K): Snapshot<Streams[K]> {
     }
     void poll();
     return () => { active = false; clearTimeout(timer); controller?.abort(); };
-  }, [name]);
+  }, [name, enabled]);
   return snapshot;
 }
 
@@ -98,7 +99,9 @@ function Badge({ label }: { label: string }) { return <span className={`badge ${
 function Metric({ label, value }: { label: string; value: React.ReactNode }) { return <div className="metric"><span>{label}</span><strong>{value}</strong></div>; }
 
 function App() {
-  const audio = useStatus('audio'), camera = useStatus('camera'), gpio = useStatus('gpio'), session = useStatus('session');
+  const session = useStatus('session');
+  const gpioEnabled = session.value ? (session.value.enabled_collectors?.includes('gpio') ?? true) : false;
+  const audio = useStatus('audio'), camera = useStatus('camera'), gpio = useStatus('gpio', gpioEnabled);
   const a = audio.value, c = camera.value, g = gpio.value, s = session.value;
   const [clock, setClock] = useState(Date.now());
   const [flashes, setFlashes] = useState<number[]>([0,0,0,0]);
@@ -114,6 +117,7 @@ function App() {
   }, [g]);
   const snapshots = { audio, camera, gpio, session };
   const warnings = Object.entries(snapshots).flatMap(([name, snapshot]) => {
+    if (name === 'gpio' && !gpioEnabled) return [];
     const state = health(snapshot, clock);
     const v = snapshot.value;
     const messages = ['unavailable','stale','error','stopped'].includes(state) ? [`${name}: ${state}${v?.last_error ? ` — ${v.last_error.message}` : ''}`] : [];
@@ -130,7 +134,7 @@ function App() {
     <div className="layout"><section className="document"><div className="panel-heading"><h2>Document camera</h2><Badge label={health(camera, clock)} /></div><div className="preview">{preview.url ? <img src={preview.url} alt="Latest complete overhead camera capture"/> : <div className="waiting">Waiting for the first complete image<span>Acquisition runs independently of this display.</span></div>}</div><div className="preview-caption"><span>FRAME {num(c?.latest_sequence)} · {c?.width ?? '—'} × {c?.height ?? '—'}</span><span>{c?.last_acquisition_time ?? 'No image timestamp'}{preview.failed ? ' · Preview unavailable; retaining last image' : ''}</span></div></section>
     <aside><section><div className="panel-heading"><h2>Camera stream</h2><span className="quiet">{c?.simulated ? 'SIMULATED' : 'JPEG'}</span></div><div className="metrics"><Metric label="Observed / set FPS" value={`${num(c?.observed_fps)} / ${num(c?.configured_fps)}`}/><Metric label="Acquired / saved" value={`${num(c?.frames_acquired)} / ${num(c?.frames_finalized)}`}/><Metric label="Dropped / missed cadence" value={`${num(c?.frames_dropped)} / ${num(c?.cadence_missed)}`}/><Metric label="Images saved" value={gb(c?.bytes_finalized)}/></div></section>
     <section><div className="panel-heading"><h2>Narration audio</h2><Badge label={health(audio, clock)}/></div><p className="device">{a?.device ?? 'Waiting for audio device'}</p><div className="level" aria-label="Audio peak level"><div style={{width: `${a?.peak_dbfs == null ? 0 : Math.max(0, Math.min(100, (a.peak_dbfs+60)/60*100))}%`}}/></div><div className="level-caption"><span>{a?.simulated ? 'SIMULATED' : `${num(a?.sample_rate_hz)} Hz · mono PCM`}</span><span>{a?.peak_dbfs == null ? 'No level' : `${num(a.peak_dbfs)} dBFS`}</span></div><div className="metrics"><Metric label="Audio elapsed" value={a?.elapsed_seconds === undefined ? '—' : duration(a.elapsed_seconds)}/><Metric label="WAV segments" value={num(a?.segments_finalized)}/><Metric label="Lost samples" value={num(a?.lost_samples)}/><Metric label="Queue overflows" value={num(a?.overflows)}/></div></section>
-    <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(gpio, clock)}/></div><div className="buttons">{[0,1,2,3].map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{i+1}</b><span>{g?.buttons?.[i] === undefined ? 'UNKNOWN' : g.buttons[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>
+    {gpioEnabled && <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(gpio, clock)}/></div><div className="buttons">{[0,1,2,3].map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{i+1}</b><span>{g?.buttons?.[i] === undefined ? 'UNKNOWN' : g.buttons[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>}
     <section><div className="panel-heading"><h2>Local storage</h2><Badge label={health(session, clock)}/></div><div className="storage">{gb(s?.free_bytes)}<small>FREE</small></div><p className="footnote">Warning {gb(s?.warn_free_bytes)} · Stop {gb(s?.min_free_bytes)}</p></section></aside></div>
     <footer><span>LOCAL ACQUISITION · ORIGINAL EVIDENCE · UTC TIMESTAMPS</span><span>Read-only monitor · Stop with Ctrl+C in the launcher</span></footer>
   </main>;

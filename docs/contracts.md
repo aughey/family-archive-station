@@ -1,5 +1,7 @@
 # On-disk contracts (schema version 1)
 
+Session status includes `enabled_collectors`, an array of active stream IDs (`audio`, `camera`, optionally `gpio`). GPIO is disabled by default through `gpio.enabled: false` and can be overridden with `--gpio` / `--no-gpio`. Disabled GPIO has no process, log, events directory or status file; it is not a stalled recorder. The dashboard uses this array to omit the button panel and GPIO polling/warnings. Older sessions without the field retain their original three-stream display behavior. Simulation metadata lists only enabled collectors.
+
 Session layout follows the EPD. `config.json` is an immutable copy of selected settings. `session.json` contains session/box IDs, start/end times, chosen configuration, simulation selection, software information, notes and final process exits/outcome. Original evidence never lives inside `monitor/`; the sole intentional link reaches the newest finalized image.
 
 Every timestamp is ISO 8601 UTC with millisecond precision. All counters are nonnegative integers. Missing optional metrics at startup mean unavailable, not zero. Numbered streams have independent sequences and can contain gaps from explicitly reported drops; matching sequence numbers do not imply a relationship.

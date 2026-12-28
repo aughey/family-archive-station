@@ -39,6 +39,7 @@ pub struct Config {
     pub warn_free_bytes: u64,
     pub audio: AudioConfig,
     pub camera: Value,
+    #[serde(default)]
     pub gpio: GpioConfig,
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -50,11 +51,22 @@ pub struct AudioConfig {
     pub writer_delay_ms: u64,
 }
 #[derive(Clone, Deserialize, Serialize)]
+#[serde(default)]
 pub struct GpioConfig {
     pub chip: Option<String>,
     pub offsets: [u32; 4],
     pub debounce_ms: u64,
     pub poll_ms: u64,
+}
+impl Default for GpioConfig {
+    fn default() -> Self {
+        Self {
+            chip: None,
+            offsets: [17, 27, 22, 23],
+            debounce_ms: 20,
+            poll_ms: 2,
+        }
+    }
 }
 
 pub fn config(session: &Path) -> Result<Config> {
@@ -64,7 +76,6 @@ pub fn config(session: &Path) -> Result<Config> {
         || c.audio.sample_rate_hz == 0
         || !c.audio.segment_seconds.is_finite()
         || c.audio.segment_seconds <= 0.0
-        || c.gpio.poll_ms == 0
     {
         bail!("invalid collector configuration");
     }

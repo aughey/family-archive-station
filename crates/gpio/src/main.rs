@@ -170,6 +170,9 @@ fn run(args: &Args, c: &Config, s: &mut Status) -> Result<()> {
 fn main() -> Result<()> {
     let args = Args::parse();
     let c = config(&args.session)?;
+    if c.gpio.poll_ms == 0 {
+        anyhow::bail!("GPIO poll_ms must be positive");
+    }
     let mut s = Status::new(&args.session, "gpio", &c)?;
     let result = run(&args, &c, &mut s);
     s.finish(&result)?;

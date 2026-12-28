@@ -1,13 +1,13 @@
 # Family Archive acquisition station
 
-Independent continuous audio, full-resolution camera and four-button recorders for Raspberry Pi 4/5. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
+Independent continuous audio and full-resolution camera recording for Raspberry Pi 4/5, with optional four-button GPIO capture. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
 
 ## Setup on 64-bit Raspberry Pi OS
 
 Install the Pi OS packages below if missing. Picamera2 comes from the OS, not a separate pip camera stack. Rust stable and Node 22+ are build dependencies; Node is not used during acquisition.
 
 ```sh
-sudo apt-get install python3-picamera2 python3-pil libasound2-dev pkg-config gpiod
+sudo apt-get install python3-picamera2 python3-pil libasound2-dev pkg-config
 git clone https://github.com/aughey/family-archive-station.git
 cd family-archive-station
 cargo build --release --locked
@@ -38,11 +38,15 @@ Keep site configuration under `local/` instead if it contains private notes. The
 
 ## Configure and start
 
+Audio and camera capture run by default; GPIO is disabled. Use `--no-gpio` to force audio/camera-only operation with an older configuration. This mode needs no GPIO device, chip mapping, GPIO binary or event log; the dashboard hides the buttons panel. When buttons are wired later, set `gpio.enabled` to `true` (or pass `--gpio`) and configure the chip/offsets before starting. `--simulate-gpio` explicitly enables simulated buttons; `--simulate` alone preserves the configured GPIO enablement.
+
+For an audio/camera-only installation, `cargo build --release --locked -p audio-capture` builds the only required Rust binary. The camera collector uses Python/Picamera2. Install `gpiod` and build `gpio-capture` only when adding physical buttons.
+
 1. Set the system UTC clock plausibly (`date -u`); an offline Pi may need its clock set manually.
 2. Verify the SSD is mounted (`findmnt /mnt/archive`, `df -h /mnt/archive`). The launcher checks free space, permissions, no-replace rename and symlink behavior on that filesystem. It cannot distinguish an intentionally selected SD card from a forgotten SSD mount.
 3. Check `rpicam-hello --list-cameras`, `arecord -l` and `arecord -L`. Set `audio.device` to an exact CPAL/ALSA device name, or use the default input. The recorder explicitly requests mono and the configured rate, accepts i16/u16/f32 device samples, and archives signed 16-bit PCM. Unsupported rates fail clearly; configure 48000 explicitly if needed.
-4. Run `gpiodetect` and `gpioinfo -c gpiochip0` (adjust chip). Find the chip and line offsets for your pins. Set `gpio.chip` explicitly; the sample deliberately leaves it null. Pi 5 chip numbering differs from Pi 4. Offsets `[17,27,22,23]` correspond to BCM pins on a suitable Pi 4 chip, not physical header numbers. Connect each normally-open button between its input and ground, using 3.3 V logic only. Software enables pull-ups. Generic button IDs follow the configured offset array order.
-5. Lens focus is manual. Use `camera.controls` for supported Picamera2 controls, e.g. `{"AeEnable": false, "ExposureTime": 10000, "AnalogueGain": 1.0, "AwbEnable": false, "ColourGains": [1.5,1.5]}`. Effective acquisition metadata is recorded. Start a calibration session, adjust focus/lighting, speak and press each button before opening a box.
+4. **Optional GPIO only:** run `gpiodetect` and `gpioinfo -c gpiochip0` (adjust chip). Find the chip and line offsets for your pins. Set `gpio.chip` explicitly; the sample deliberately leaves it null. Pi 5 chip numbering differs from Pi 4. Offsets `[17,27,22,23]` correspond to BCM pins on a suitable Pi 4 chip, not physical header numbers. Connect each normally-open button between its input and ground, using 3.3 V logic only. Software enables pull-ups. Generic button IDs follow the configured offset array order.
+5. Lens focus is manual. Use `camera.controls` for supported Picamera2 controls, e.g. `{"AeEnable": false, "ExposureTime": 10000, "AnalogueGain": 1.0, "AwbEnable": false, "ColourGains": [1.5,1.5]}`. Effective acquisition metadata is recorded. Start a calibration session, adjust focus/lighting and test the microphone before opening a box. Test physical buttons too if GPIO is enabled.
 
 ```sh
 sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json --fps 2
