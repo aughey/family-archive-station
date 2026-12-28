@@ -48,6 +48,12 @@ export function validCommon(value: unknown, name: string): value is Common {
   for (const key of ['press_counts', 'release_counts']) {
     if (fields[key] !== undefined && (!Array.isArray(fields[key]) || fields[key].length !== 4 || !fields[key].every((v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0))) return false;
   }
+  for (const key of ['bytes_finalized', 'error_count', 'sample_rate_hz', 'channels', 'bits_per_sample', 'elapsed_seconds', 'samples_acquired', 'bytes_acquired', 'samples_finalized', 'segments_finalized', 'current_segment', 'last_segment', 'peak_dbfs', 'overflows', 'lost_samples', 'device_errors', 'width', 'height', 'configured_fps', 'observed_fps', 'frames_acquired', 'frames_finalized', 'frames_dropped', 'cadence_missed', 'queue_depth', 'latest_sequence', 'event_count', 'free_bytes', 'min_free_bytes', 'warn_free_bytes']) {
+    if (fields[key] !== undefined && fields[key] !== null && (typeof fields[key] !== 'number' || !Number.isFinite(fields[key]))) return false;
+  }
+  for (const key of ['device', 'box_id', 'latest_image', 'last_acquisition_time', 'ended_at', 'outcome']) {
+    if (fields[key] !== undefined && fields[key] !== null && typeof fields[key] !== 'string') return false;
+  }
   return v.schema_version === 1 && v.collector === name && typeof v.session_id === 'string'
     && typeof v.started_at === 'string' && Number.isFinite(Date.parse(v.started_at))
     && typeof v.updated_at === 'string' && Number.isFinite(Date.parse(v.updated_at))

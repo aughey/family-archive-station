@@ -43,15 +43,16 @@ class PiCamera:
         self.camera.start()
 
     def capture(self):
-        from PIL import Image
         request = self.camera.capture_request()
         at = now()  # handoff timestamp, before copying or encoding
         try:
             metadata = request.get_metadata()
-            array = request.make_array("main").copy()
+            # Picamera2 make_array returns an owned contiguous copy. Do not copy
+            # that full-resolution array a second time in the acquisition loop.
+            array = request.make_array("main")
         finally:
             request.release()
-        return Image.fromarray(array), at, metadata
+        return array, at, metadata
 
     def close(self):
         self.camera.stop()
@@ -80,9 +81,12 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
     failure = None
 
     def writer():
+        from PIL import Image
         try:
             while not acquired_done.is_set() or not q.empty():
                 try:
+                    if not isinstance(image, Image.Image):
+                        image = Image.fromarray(image)
                     seq, image, at, metadata = q.get(timeout=0.05)
                 except queue.Empty:
                     continue
@@ -143,7 +147,8 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                 try:
                     q.put_nowait((sequence, image, at, metadata))
                 except queue.Full:
-                    image.close()
+                    if hasattr(image, "close"):
+                        image.close()
                     with lock:
                         metrics["frames_dropped"] += 1
                     status.error(f"camera queue full; dropped sequence {sequence} acquired {at}")
