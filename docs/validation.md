@@ -11,7 +11,7 @@ DJI Mic Mini connected via Bluetooth HFP/mSBC. A process-specific ALSA configura
 ## Automated checks
 
 - **Pi:** six Rust tests passed, including no-clobber evidence publication, concurrent JSON readers, boundary-exact WAV rotation, offset timestamps, explicitly split/marked gaps and button bounce/hold/overlap logic.
-- **Pi:** nine Python tests passed, including concurrent HTTP JPEG decode via the preview symlink, old open descriptors surviving link replacement, 300 ms delayed writing with acquisition timestamps, queue saturation/drop accounting, write failure/orphan/partial-JSONL reporting, config/storage refusal, graceful finalization, new-session allocation and independent collector/server operation.
+- **Pi:** ten Python tests passed, including concurrent HTTP JPEG decode via the preview symlink, old open descriptors surviving link replacement, 300 ms delayed writing with acquisition timestamps, queue saturation/drop accounting, write failure/orphan/partial-JSONL reporting, sequence allocation past preserved crash temporaries, config/storage refusal, graceful finalization, new-session allocation and independent collector/server operation.
 - **Browser:** real live preview rendered, audio/camera metrics and low-storage/error warnings displayed, and reload recovered live status and preview while acquisition continued.
 - **Build:** React/TypeScript/Vite production build passed. GitHub Actions runs Linux formatting, Rust tests, release build, Python tests and dashboard build. Windows additionally passed five Rust tests and the two portable Python tests; Linux-only checks are explicitly skipped there.
 
