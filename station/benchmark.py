@@ -31,7 +31,9 @@ def main():
     with (session/"logs/camera.log").open("wb") as log:
         result = subprocess.run(command, cwd=REPO, stdout=log, stderr=log)
     report = inspect(session)
-    metadata.update(ended_at=now(), outcome="complete" if result.returncode==0 and not report["problems"] else "error")
+    degraded = bool(report["frames_dropped"] or report["cadence_missed"])
+    outcome = "error" if result.returncode or report["problems"] else "complete_with_errors" if degraded else "complete"
+    metadata.update(ended_at=now(), outcome=outcome)
     write_json(session/"session.json", metadata, c["durable"])
     write_json(session/"benchmark.json", report)
     print(json.dumps(report, indent=2))

@@ -170,6 +170,21 @@ def main():
     reported = set()
     failure = None
     start = time.monotonic()
+    collector_errors = {}
+    last_health_check = 0
+
+    def check_capture_errors():
+        for name in ("audio", "camera", "gpio"):
+            try:
+                value = json.loads((session / f"monitor/status/{name}.json").read_text())
+                count = int(value.get("error_count", 0))
+                if count > collector_errors.get(name, 0):
+                    detail = value.get("last_error") or {}
+                    status.error(f"{name} reported {count} capture errors: {detail.get('message', 'see collector status')}")
+                collector_errors[name] = count
+            except (OSError, ValueError, TypeError):
+                pass
+        status.data["collector_error_counts"] = dict(collector_errors)
     print(f"SESSION={session}\nDashboard: http://127.0.0.1:{args.port}\nCtrl+C stops owned collectors and drains writes.", flush=True)
     try:
         commands = {
@@ -193,6 +208,9 @@ def main():
         serve_smoke(session, args.port)
         status.data["state"] = "recording"
         while not stop:
+            if time.monotonic() - last_health_check >= c["status_interval_ms"] / 1000:
+                check_capture_errors()
+                last_health_check = time.monotonic()
             free = shutil.disk_usage(session).free
             status.data.update(free_bytes=free, low_space=free < c["warn_free_bytes"],
                                process_exits={k: v.poll() for k, v in processes.items()})
@@ -242,14 +260,16 @@ def main():
         exits = {name: proc.returncode for name, proc in processes.items()}
         if any(code != 0 for name, code in exits.items() if name != "http"):
             failure = failure or RuntimeError("collector failed; inspect logs and status")
-        meta.update(ended_at=now(), outcome="error" if failure else "complete", process_exits=exits)
+        check_capture_errors()
+        outcome = "error" if failure else "complete_with_errors" if any(collector_errors.values()) else "complete"
+        meta.update(ended_at=now(), outcome=outcome, process_exits=exits, collector_error_counts=collector_errors)
         write_json(session / "session.json", meta, c["durable"])
-        status.data.update(state="error" if failure else "stopped", ended_at=meta["ended_at"], process_exits=exits, outcome=meta["outcome"])
+        status.data.update(state="stopped" if outcome == "complete" else "error", ended_at=meta["ended_at"], process_exits=exits, outcome=meta["outcome"])
         status.publish()
         for log in logs:
             log.close()
         print(f"Stopped: {meta['outcome']} — {session}", flush=True)
-    if failure:
+    if meta["outcome"] != "complete":
         raise SystemExit(1)
 
 
