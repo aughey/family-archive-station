@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -104,7 +105,7 @@ def create_session(root: Path, box: str, c, notes=""):
     return session, metadata
 
 
-def serve_smoke(session, port):
+def serve_smoke(session, port, host="127.0.0.1"):
     import urllib.request
     # Check the ordinary static server follows the one intentional archive symlink.
     probe = session / ".http-probe"
@@ -114,7 +115,7 @@ def serve_smoke(session, port):
     try:
         for _ in range(30):
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/.http-probe", timeout=.3) as response:
+                with urllib.request.urlopen(f"http://{host}:{port}/.http-probe", timeout=.3) as response:
                     if response.read() != b"archive-static-symlink-ok":
                         raise RuntimeError("static symlink smoke test failed")
                 return
@@ -137,9 +138,15 @@ def main():
     p.add_argument("--simulate-gpio", action="store_true")
     p.add_argument("--duration", type=float)
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--bind", help="monitor IPv4 bind address; 0.0.0.0 enables LAN access (overrides config monitor.bind)")
     p.add_argument("--notes", default="")
     args = p.parse_args()
     c = json.loads(args.config.read_text())
+    try:
+        bind = str(ipaddress.IPv4Address(args.bind or c.get("monitor", {}).get("bind", "127.0.0.1")))
+    except ipaddress.AddressValueError:
+        p.error("monitor bind must be an IPv4 address, such as 127.0.0.1 or 0.0.0.0")
+    c.setdefault("monitor", {})["bind"] = bind
     if args.fps is not None:
         c["camera"]["fps"] = args.fps
     c["simulation"] = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
@@ -154,7 +161,7 @@ def main():
     if not c["simulation"]["gpio"] and not c["gpio"]["chip"]:
         p.error("set gpio.chip after checking gpioinfo, or use --simulate-gpio")
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", args.port))
+        sock.bind((bind, args.port))
     session, meta = create_session(args.root, args.box, c, args.notes)
     status = Status(session, "session", c)
     status.data.update(box_id=args.box, session_id=session.name, started_at=meta["started_at"],
@@ -185,7 +192,8 @@ def main():
             except (OSError, ValueError, TypeError):
                 pass
         status.data["collector_error_counts"] = dict(collector_errors)
-    print(f"SESSION={session}\nDashboard: http://127.0.0.1:{args.port}\nCtrl+C stops owned collectors and drains writes.", flush=True)
+    display_host = socket.gethostname() if bind == "0.0.0.0" else bind
+    print(f"SESSION={session}\nDashboard: http://{display_host}:{args.port} (bound to {bind})\nCtrl+C stops owned collectors and drains writes.", flush=True)
     try:
         commands = {
             "audio": [str(REPO / "target/release/audio-capture")],
@@ -203,9 +211,9 @@ def main():
             processes[name] = subprocess.Popen(command, cwd=REPO, stdout=log, stderr=log, start_new_session=True)
         log = (session / "logs/http.log").open("ab", buffering=0)
         logs.append(log)
-        processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", "127.0.0.1", "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
+        processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", bind, "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
         status.data["process_ids"] = {name: proc.pid for name, proc in processes.items()}
-        serve_smoke(session, args.port)
+        serve_smoke(session, args.port, "127.0.0.1" if bind == "0.0.0.0" else bind)
         status.data["state"] = "recording"
         while not stop:
             if time.monotonic() - last_health_check >= c["status_interval_ms"] / 1000:

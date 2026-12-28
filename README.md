@@ -48,7 +48,15 @@ Keep site configuration under `local/` instead if it contains private notes. The
 sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json --fps 2
 ```
 
-Open <http://127.0.0.1:8080> on the Pi. Over SSH use `ssh -L 8080:127.0.0.1:8080 user@pi` and that same local URL. The ordinary Python static server binds only to localhost, serves `monitor/`, and intentionally follows the latest-image symlink. No write endpoints exist. Camera and audio status identify simulated sources plainly.
+Open <http://127.0.0.1:8080> on the Pi. Over SSH use `ssh -L 8080:127.0.0.1:8080 user@pi` and that same local URL. The ordinary Python static server defaults to localhost, serves `monitor/`, and intentionally follows the latest-image symlink. No write endpoints exist. Camera and audio status identify simulated sources plainly.
+
+For direct access from another computer, enable LAN binding:
+
+```sh
+sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json --bind 0.0.0.0
+```
+
+Then open `http://<pi-hostname>:8080` (on the commissioned Pi, <http://hackrf:8080>). To persist this choice, set `"monitor": {"bind": "0.0.0.0"}` in the selected configuration file. `--bind` overrides that setting. The sample configuration remains localhost-only. LAN mode makes the read-only monitor, including its live document preview, available to computers that can reach the Pi; it adds no authentication or capture controls.
 
 Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes GPIO events and updates session outcome. The monitor server exits afterward. A failed collector does not stop the others; its status/error and process exit are reported. A clean shutdown with capture errors produces `complete_with_errors` and exit code 1; it does not claim a gap-free success. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
 

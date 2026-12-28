@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 from station.inspect import inspect
@@ -110,6 +111,26 @@ class Coordinator(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"critical threshold"):
                     create_session(root,"TEST",c)
             self.assertFalse((root/"TEST").exists())
+
+    def test_lan_config_serves_monitor(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,c=self.config(root)
+            c["monitor"]={"bind":"0.0.0.0"}
+            config.write_text(json.dumps(c))
+            proc=self.launch(root,config,3)
+            try:
+                session,s=self.wait_session(root,proc)
+                meta=json.loads((session/"session.json").read_text())
+                self.assertEqual(meta["configuration"]["monitor"]["bind"],"0.0.0.0")
+                # The real static server must be listening on all IPv4 addresses.
+                # Linux's TCP table represents that address as 00000000.
+                with open(f"/proc/{s['process_ids']['http']}/net/tcp") as tcp:
+                    self.assertTrue(any(row.split()[1].startswith("00000000:") and row.split()[3]=="0A" for row in tcp.readlines()[1:]))
+                proc.wait(timeout=20)
+                self.assertEqual(proc.returncode,0)
+            finally:
+                self.cleanup(proc)
 
 
 if __name__ == "__main__":
