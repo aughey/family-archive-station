@@ -130,6 +130,16 @@ class CameraIntegration(unittest.TestCase):
             at=dt.datetime.fromisoformat(acquisition.replace("Z","+00:00")).timestamp()
             self.assertGreater(side.stat().st_mtime-at,.25)
 
+    def test_restart_skips_preserved_temporary_sequence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root)
+            partial=root/"images/.000041.jpg.interrupted.part"
+            partial.write_bytes(b"preserve incomplete evidence")
+            subprocess.run([sys.executable,"-m","station.camera","--session",td,"--simulate","--max-frames","1"],cwd=ROOT,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            self.assertTrue((root/"images/000042.jpg").exists())
+            self.assertEqual(partial.read_bytes(),b"preserve incomplete evidence")
+
     def test_failed_publication_and_orphan_reporting(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)

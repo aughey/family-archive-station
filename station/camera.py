@@ -126,8 +126,8 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
             raise ValueError("invalid camera cadence, quality or queue size")
         source = SimulatedCamera(c) if simulate else PiCamera(c)
         # Resume numbering past both complete files and crash remnants.
-        existing = [int(p.name.split(".")[0]) for p in (session / "images").iterdir()
-                    if p.name.split(".")[0].isdigit()]
+        existing = [int(p.name.lstrip(".").split(".")[0]) for p in (session / "images").iterdir()
+                    if p.name.lstrip(".").split(".")[0].isdigit()]
         sequence = max(existing, default=0)
         status.data["state"] = "recording"
         worker = threading.Thread(target=writer, name="jpeg-writer")
