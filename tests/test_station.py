@@ -84,7 +84,9 @@ class CameraIntegration(unittest.TestCase):
         import io
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
-            self.session(root)
+            config = self.session(root, fps=5)
+            config["camera"]["queue_frames"] = 3
+            write_json(root/"config.json", config)
             handler=functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(root/"monitor"))
             server=http.server.ThreadingHTTPServer(("127.0.0.1",0),handler)
             thread=threading.Thread(target=server.serve_forever,daemon=True)

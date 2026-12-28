@@ -1,0 +1,42 @@
+"""Bounded camera-only benchmark with private captures and a text-only report."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from .common import now, write_json
+from .inspect import inspect
+from .session import REPO, create_session
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--config", type=Path, default=REPO/"config.example.json")
+    p.add_argument("--fps", type=float, default=2)
+    p.add_argument("--frames", type=int, default=100)
+    p.add_argument("--simulate", action="store_true")
+    args = p.parse_args()
+    if args.frames < 2:
+        p.error("at least two frames required")
+    c = json.loads(args.config.read_text())
+    c["camera"]["fps"] = args.fps
+    c["simulation"] = dict(audio=None, camera=args.simulate, gpio=None)
+    session, metadata = create_session(args.root, "CAMERA-BENCH", c, "Camera-only benchmark; no audio or GPIO acquisition")
+    print(f"SESSION={session}", flush=True)
+    command = [sys.executable, "-m", "station.camera", "--session", str(session), "--max-frames", str(args.frames)]
+    if args.simulate:
+        command.append("--simulate")
+    with (session/"logs/camera.log").open("wb") as log:
+        result = subprocess.run(command, cwd=REPO, stdout=log, stderr=log)
+    report = inspect(session)
+    metadata.update(ended_at=now(), outcome="complete" if result.returncode==0 and not report["problems"] else "error")
+    write_json(session/"session.json", metadata, c["durable"])
+    write_json(session/"benchmark.json", report)
+    print(json.dumps(report, indent=2))
+    raise SystemExit(result.returncode or bool(report["problems"]))
+
+
+if __name__ == "__main__":
+    main()
