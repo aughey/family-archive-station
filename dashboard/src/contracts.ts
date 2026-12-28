@@ -27,6 +27,7 @@ export interface Session extends Common {
   box_id?: string; free_bytes?: number; min_free_bytes?: number; warn_free_bytes?: number;
   low_space?: boolean; ended_at?: string; outcome?: string;
   process_exits?: Record<string, number | null>;
+  process_ids?: Record<string, number>;
   simulation?: Record<string, boolean>;
 }
 export interface Streams { audio: Audio; camera: Camera; gpio: Gpio; session: Session }

@@ -189,6 +189,7 @@ def main():
         log = (session / "logs/http.log").open("ab", buffering=0)
         logs.append(log)
         processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", "127.0.0.1", "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
+        status.data["process_ids"] = {name: proc.pid for name, proc in processes.items()}
         serve_smoke(session, args.port)
         status.data["state"] = "recording"
         while not stop:
