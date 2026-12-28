@@ -85,12 +85,12 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
         try:
             while not acquired_done.is_set() or not q.empty():
                 try:
-                    if not isinstance(image, Image.Image):
-                        image = Image.fromarray(image)
                     seq, image, at, metadata = q.get(timeout=0.05)
                 except queue.Empty:
                     continue
                 try:
+                    if not isinstance(image, Image.Image):
+                        image = Image.fromarray(image)
                     if c["writer_delay_ms"]:
                         time.sleep(c["writer_delay_ms"] / 1000)
                     name = f"{seq:06}.jpg"
@@ -113,7 +113,8 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                         metrics["latest_image"] = name
                         metrics["latest_sequence"] = seq
                 finally:
-                    image.close()
+                    if hasattr(image, "close"):
+                        image.close()
                     q.task_done()
         except BaseException as exc:
             errors.put(str(exc))
