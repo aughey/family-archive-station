@@ -122,7 +122,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                    writer_workers=c.get("writer_workers", 3), png_strategy=c.get("png_strategy", "rle"),
                    png_encoder=c.get("png_encoder", "pillow"), png_preset=c.get("png_preset", "fast"),
                    preview_skipped=0, preview_errors=0, image_write_seconds_total=0.0,
-                   preview_seconds_total=0.0)
+                   preview_seconds_total=0.0, first_acquisition_time=None, startup_seconds=None)
     errors = queue.Queue()
     fatal_errors = []
     acquired_done = threading.Event()
@@ -265,7 +265,6 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
         existing = [int(p.name.lstrip(".").split(".")[0]) for p in (session / "images").iterdir()
                     if p.name.lstrip(".").split(".")[0].isdigit()]
         sequence = max(existing, default=0)
-        status.data["state"] = "recording"
         preview_thread = threading.Thread(target=preview_writer, name="preview-writer")
         preview_thread.start()
         for index in range(c.get("writer_workers", 3)):
@@ -274,12 +273,20 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
             workers.append(worker)
         due = time.monotonic()
         period = 1 / c["fps"]
+        first_frame = True
         while not stop.is_set():
             elapsed = time.monotonic() - start
             if (duration is not None and elapsed >= duration) or (max_frames and metrics["frames_acquired"] >= max_frames):
                 break
             if time.monotonic() >= due:
                 image, at, metadata = source.capture()
+                if first_frame:
+                    due = time.monotonic()
+                    with lock:
+                        metrics["first_acquisition_time"] = at
+                        metrics["startup_seconds"] = due - start
+                    status.data["state"] = "recording"
+                    first_frame = False
                 sequence += 1
                 with lock:
                     metrics["frames_acquired"] += 1
@@ -334,6 +341,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
         try:
             import resource
             status.data["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+            status.data["peak_encoder_rss_bytes"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
         except ImportError:
             pass
         status.data["state"] = "error" if failure else "stopped"

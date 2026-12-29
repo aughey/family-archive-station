@@ -93,7 +93,8 @@ function health(snapshot: Snapshot<Common>, now: number) {
   if (snapshot.failed) return 'unavailable';
   if (v.state === 'error') return 'error';
   if (v.state === 'stopped') return v.error_count > 0 ? 'error' : 'stopped';
-  if (now - Date.parse(v.updated_at) > staleMs || Date.parse(v.updated_at) - now > staleMs) return 'stale';
+  const allowedAge = v.state === 'starting' ? Math.max(staleMs, 15000) : staleMs;
+  if (now - Date.parse(v.updated_at) > allowedAge || Date.parse(v.updated_at) - now > allowedAge) return 'stale';
   if (v.error_count > 0) return 'error';
   return v.state;
 }

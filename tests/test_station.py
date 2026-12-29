@@ -218,6 +218,25 @@ class CameraIntegration(unittest.TestCase):
             self.assertGreater(status["error_count"],0)
             self.assertEqual(inspect(root)["problems"],[])
 
+    def test_warmup_is_startup_not_missed_capture_cadence(self):
+        from station import camera
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            self.session(root,fps=5)
+            capture=camera.SimulatedCamera.capture
+            first=[True]
+            def delayed(source):
+                if first[0]:
+                    time.sleep(.6)
+                    first[0]=False
+                return capture(source)
+            with patch("station.camera.SimulatedCamera.capture",new=delayed),patch("station.camera.signal.signal"):
+                camera.run(root,simulate=True,max_frames=3)
+            status=json.loads((root/"monitor/status/camera.json").read_text())
+            self.assertEqual(status["cadence_missed"],0)
+            self.assertEqual(status["frames_finalized"],3)
+            self.assertGreaterEqual(status["startup_seconds"],.6)
+
     def session(self, root, delay=0, fps=10, count_size=(320,240)):
         c = json.loads((ROOT/"config.example.json").read_text())
         c["camera"].update(format="jpeg",writer_workers=1,width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
