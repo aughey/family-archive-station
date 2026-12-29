@@ -61,3 +61,11 @@ The station reports `complete_with_errors` and launcher exit code 1 when capture
 ## Remote monitor follow-up
 
 LAN access was added through `--bind` or configuration `monitor.bind`. The commissioned Pi profile uses `0.0.0.0`; the sample remains loopback-only. All eleven Python tests passed, including the exact wildcard listening address and a real HTTP response. A separate simulated session was accessed from the Windows development machine over the Pi's LAN address and `picam.local`: the dashboard, session status and complete latest JPEG each returned HTTP 200. No SSH tunnel was used. On that client, `hackrf` was an SSH alias and did not resolve as a browser hostname; using that exact short name requires a DNS or hosts-file mapping.
+
+## External exFAT drive follow-up — 2026-12-29
+
+The operator attached an external exFAT drive. Default symlink mode correctly refused startup before acquisition because that drive rejected symlink creation. Added explicit `--preview-mode copy` / `monitor.preview_mode: "copy"`, preserving immutable numbered files and replacing a complete regular preview atomically. The operator's selected configuration now uses copy mode; no reformatting, mount changes or existing-data deletion were performed.
+
+All seventeen Python tests passed, including concurrent regular-preview replacement with an old descriptor held open and copy-mode session finalization. The actual exFAT mount passed startup no-overwrite rename and preview-replacement checks. An 18-second simulated acquisition on that drive finalized one valid WAV and eighteen 4056×3040 JPEGs with matching sidecars, zero reported drops/missed cadence and no inspector findings. Eight LAN preview reads returned complete JPEGs. A forced symlink-mode start on the same mount now exits with an actionable message and no traceback before recording begins.
+
+This verifies file publication and capture pipeline operation on the new drive with simulated sources. It does not establish real-camera throughput or microphone behavior on that drive. The Bluetooth microphone was disconnected and a reconnect attempt timed out, so it needs an operator reconnection before live narration capture.

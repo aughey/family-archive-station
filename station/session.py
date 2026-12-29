@@ -148,7 +148,7 @@ def create_session(root: Path, box: str, c, notes=""):
 
 def serve_smoke(session, port, host="127.0.0.1", preview_mode="symlink"):
     import urllib.request
-    # Check the ordinary static server follows the one intentional archive symlink.
+    # Check the ordinary static server reads the selected preview publication type.
     probe = session / ".http-probe"
     probe.write_bytes(b"archive-static-symlink-ok")
     exposed = session / "monitor/.http-probe"
@@ -161,7 +161,7 @@ def serve_smoke(session, port, host="127.0.0.1", preview_mode="symlink"):
             try:
                 with urllib.request.urlopen(f"http://{host}:{port}/.http-probe", timeout=.3) as response:
                     if response.read() != b"archive-static-symlink-ok":
-                        raise RuntimeError("static symlink smoke test failed")
+                        raise RuntimeError("static preview smoke test failed")
                 return
             except OSError:
                 time.sleep(.1)
