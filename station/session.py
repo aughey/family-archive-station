@@ -55,9 +55,15 @@ def validate(c):
         raise ValueError("camera.format must be png or jpeg")
     if not isinstance(cam.get("png_compress_level", 1), int) or not 0 <= cam.get("png_compress_level", 1) <= 9:
         raise ValueError("camera.png_compress_level must be an integer from 0 to 9")
+    if not isinstance(cam.get("writer_workers", 3), int) or not 1 <= cam.get("writer_workers", 3) <= 4:
+        raise ValueError("camera.writer_workers must be an integer from 1 to 4")
+    if cam.get("png_strategy", "rle") not in ("default", "rle", "huffman"):
+        raise ValueError("camera.png_strategy must be default, rle or huffman")
     monitor = c.get("monitor", {})
     if not 1 <= monitor.get("preview_jpeg_quality", 85) <= 100 or not 1 <= monitor.get("preview_max_width", 1600) <= 8192:
         raise ValueError("invalid monitor preview quality or width")
+    if monitor.get("preview_resample", "bilinear") not in ("bilinear", "box", "lanczos"):
+        raise ValueError("invalid monitor.preview_resample")
     if not (8000 <= a["sample_rate_hz"] <= 192000 and .001 <= a["segment_seconds"] <= 3600 and 1 <= a["queue_blocks"] <= 4096):
         raise ValueError("invalid audio configuration")
     if not (0 < cam["fps"] <= 10 and cam["width"] > 0 and cam["height"] > 0 and 1 <= cam["queue_frames"] <= 16 and 1 <= cam.get("jpeg_quality", 95) <= 100):
@@ -150,7 +156,7 @@ def create_session(root: Path, box: str, c, notes=""):
     except (OSError, subprocess.CalledProcessError):
         version = "unversioned"
     metadata = dict(schema_version=1, session_id=session.name, box_id=box, started_at=now(),
-                    ended_at=None, outcome="starting", configuration=c, software=dict(version="0.1.0", commit=version, python=sys.version.split()[0]), notes=notes)
+                    ended_at=None, outcome="starting", configuration=c, software=dict(version="0.1.0", commit=version, python=sys.version.split()[0], repository=str(REPO)), notes=notes)
     write_json(session / "config.json", c, c["durable"], immutable=True)
     write_json(session / "session.json", metadata, c["durable"])
     return session, metadata

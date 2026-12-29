@@ -75,12 +75,13 @@ def latest(monitor: Path, filename: str, durable=False, mode="symlink"):
     sync_dir(monitor, durable)
 
 
-def jpeg_preview(monitor: Path, image, durable=False, max_width=1600, quality=85):
+def jpeg_preview(monitor: Path, image, durable=False, max_width=1280, quality=85, resample="bilinear"):
     """Publish a viewing derivative without modifying the archival pixels."""
     from PIL import Image
     preview = image.copy()
     try:
-        preview.thumbnail((max_width, max_width), Image.Resampling.LANCZOS)
+        filters={"bilinear":Image.Resampling.BILINEAR,"box":Image.Resampling.BOX,"lanczos":Image.Resampling.LANCZOS}
+        preview.thumbnail((max_width, max_width), filters[resample])
         temp = monitor/f".preview.{uuid.uuid4().hex}.part"
         with temp.open("xb") as output:
             preview.save(output, format="JPEG", quality=quality)

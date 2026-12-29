@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 import urllib.request
 
 from station.common import latest, now, publish_new, write_json
@@ -130,9 +131,10 @@ class CameraIntegration(unittest.TestCase):
             (root/"monitor").mkdir()
             pixels=bytes((i*37+i//7)%256 for i in range(64*48*3))
             image=Image.frombytes("RGB",(64,48),pixels)
-            for sequence,level in enumerate((0,1,9),start=1):
+            settings=[(level,strategy) for level in (0,1,9) for strategy in ("default","rle","huffman")]
+            for sequence,(level,strategy) in enumerate(settings,start=1):
                 dest=root/f"images/{sequence:06}.png"
-                publish_image(image,dest,{"format":"png","png_compress_level":level})
+                publish_image(image,dest,{"format":"png","png_compress_level":level,"png_strategy":strategy})
                 with Image.open(dest) as decoded:
                     self.assertEqual(decoded.format,"PNG")
                     self.assertEqual(decoded.mode,"RGB")
@@ -164,9 +166,46 @@ class CameraIntegration(unittest.TestCase):
             self.assertEqual(report["image_formats"],{"PNG":3,"JPEG":1})
             self.assertEqual(report["problems"],[])
 
+    def test_parallel_writers_never_regress_latest_image(self):
+        from station import camera
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            c=self.session(root,fps=10)
+            c["camera"].update(format="png",writer_workers=3,queue_frames=3)
+            write_json(root/"config.json",c)
+            original=camera.publish_image
+            def delayed(image,dest,config,durable=False):
+                if dest.stem=="000001":
+                    time.sleep(1.2)
+                original(image,dest,config,durable)
+            with patch("station.camera.publish_image",side_effect=delayed), patch("station.camera.signal.signal"):
+                camera.run(root,simulate=True,max_frames=8)
+            status=json.loads((root/"monitor/status/camera.json").read_text())
+            self.assertEqual(status["frames_finalized"],8)
+            self.assertEqual(status["latest_sequence"],8)
+            self.assertEqual(status["preview_sequence"],8)
+            self.assertGreater(status["preview_skipped"],0)
+            self.assertEqual(inspect(root)["problems"],[])
+
+    def test_preview_errors_do_not_stop_archival_writes(self):
+        from station import camera
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            c=self.session(root,fps=5)
+            c["camera"].update(format="png",writer_workers=2,queue_frames=3)
+            write_json(root/"config.json",c)
+            with patch("station.camera.jpeg_preview",side_effect=OSError("preview failure")), patch("station.camera.signal.signal"):
+                camera.run(root,simulate=True,max_frames=3)
+            status=json.loads((root/"monitor/status/camera.json").read_text())
+            self.assertEqual(status["frames_finalized"],3)
+            self.assertEqual(status["frames_dropped"],0)
+            self.assertGreater(status["preview_errors"],0)
+            self.assertGreater(status["error_count"],0)
+            self.assertEqual(inspect(root)["problems"],[])
+
     def session(self, root, delay=0, fps=10, count_size=(320,240)):
         c = json.loads((ROOT/"config.example.json").read_text())
-        c["camera"].update(format="jpeg",width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
+        c["camera"].update(format="jpeg",writer_workers=1,width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
         for sub in ("audio", "images", "gpio", "monitor/status"):
             (root/sub).mkdir(parents=True)
         write_json(root/"session.json", {"session_id": "test", "started_at": now()})

@@ -7,9 +7,12 @@ import queue
 import signal
 import threading
 import time
+import zlib
 from pathlib import Path
 
 from .common import Status, jpeg_preview, latest, now, publish_new, temporary, write_json
+
+PNG_STRATEGIES = {"default":zlib.Z_DEFAULT_STRATEGY,"rle":zlib.Z_RLE,"huffman":zlib.Z_HUFFMAN_ONLY}
 
 
 def archive_format(c):
@@ -25,7 +28,8 @@ def publish_image(image, dest: Path, c, durable=False):
     if image.mode != "RGB":
         raise ValueError("camera source must supply RGB pixels")
     if selected == "png":
-        options = dict(compress_level=c.get("png_compress_level", 1))
+        options = dict(compress_level=c.get("png_compress_level", 1),
+                       compress_type=PNG_STRATEGIES[c.get("png_strategy", "rle")])
     else:
         options = dict(quality=c.get("jpeg_quality", 95))
     temp = temporary(dest)
@@ -91,20 +95,91 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     q = queue.Queue(maxsize=c["queue_frames"])
+    preview_q = queue.Queue(maxsize=1)
     lock = threading.Lock()
+    preview_lock = threading.Lock()
+    highest_preview_offered = 0
     metrics = dict(width=c["width"], height=c["height"], configured_fps=c["fps"],
                    observed_fps=0.0, frames_acquired=0, frames_finalized=0, frames_dropped=0,
                    cadence_missed=0, bytes_finalized=0, queue_depth=0, latest_image=None,
                    latest_sequence=None, last_acquisition_time=None, simulated=simulate,
                    archive_format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
-                   lossless=selected_format == "png", preview_format="JPEG", preview_sequence=None)
+                   lossless=selected_format == "png", preview_format="JPEG", preview_sequence=None,
+                   writer_workers=c.get("writer_workers", 3), png_strategy=c.get("png_strategy", "rle"),
+                   preview_skipped=0, preview_errors=0, image_write_seconds_total=0.0,
+                   preview_seconds_total=0.0)
     errors = queue.Queue()
-    worker_failed = threading.Event()
+    fatal_errors = []
     acquired_done = threading.Event()
+    writers_done = threading.Event()
     source = None
-    worker = None
+    workers = []
+    preview_thread = None
     start = time.monotonic()
     failure = None
+
+    def close_frame(image):
+        if hasattr(image, "close"):
+            image.close()
+
+    def offer_preview(seq, name, image):
+        nonlocal highest_preview_offered
+        with preview_lock:
+            if seq <= highest_preview_offered:
+                with lock:
+                    metrics["preview_skipped"] += 1
+                return False
+            highest_preview_offered = seq
+            try:
+                old = preview_q.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                close_frame(old[2])
+                preview_q.task_done()
+                with lock:
+                    metrics["preview_skipped"] += 1
+            preview_q.put_nowait((seq, name, image))
+        return True
+
+    def preview_writer():
+        while not writers_done.is_set() or not preview_q.empty():
+            try:
+                seq, name, image = preview_q.get(timeout=.05)
+            except queue.Empty:
+                continue
+            try:
+                started = time.perf_counter()
+                if selected_format == "png":
+                    monitor = config.get("monitor", {})
+                    jpeg_preview(session/"monitor", image, config["durable"],
+                                 monitor.get("preview_max_width", 1280), monitor.get("preview_jpeg_quality", 85),
+                                 monitor.get("preview_resample", "bilinear"))
+                else:
+                    latest(session/"monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
+                with lock:
+                    metrics["preview_sequence"] = seq
+                    metrics["preview_seconds_total"] += time.perf_counter() - started
+            except Exception as error:
+                with lock:
+                    metrics["preview_errors"] += 1
+                errors.put(f"preview publication failed: {error}")
+            finally:
+                close_frame(image)
+                preview_q.task_done()
+
+    def drain_errors():
+        while True:
+            try:
+                status.error(errors.get_nowait())
+            except queue.Empty:
+                break
+
+    def update_status():
+        drain_errors()
+        with lock:
+            status.data.update(metrics, queue_depth=q.qsize(), preview_queue_depth=preview_q.qsize())
+        status.tick()
 
     def writer():
         from PIL import Image
@@ -114,6 +189,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                     seq, image, at, metadata = q.get(timeout=0.05)
                 except queue.Empty:
                     continue
+                transferred = False
                 try:
                     if not isinstance(image, Image.Image):
                         image = Image.fromarray(image)
@@ -121,6 +197,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                         time.sleep(c["writer_delay_ms"] / 1000)
                     name = f"{seq:06}.{'png' if selected_format == 'png' else 'jpg'}"
                     dest = session / "images" / name
+                    write_started = time.perf_counter()
                     publish_image(image, dest, c, config["durable"])
                     # Preserve scalar and tuple acquisition metadata, no image data.
                     effective = {k: v for k, v in metadata.items() if isinstance(v, (str, int, float, bool, tuple, list))}
@@ -130,29 +207,25 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                                    lossless=selected_format == "png", metadata=effective)
                     if selected_format == "png":
                         sidecar["png_compress_level"] = c.get("png_compress_level", 1)
+                        sidecar["png_strategy"] = c.get("png_strategy", "rle")
                     else:
                         sidecar["jpeg_quality"] = c.get("jpeg_quality", 95)
                     write_json(dest.with_suffix(".json"), sidecar, config["durable"], immutable=True)
                     with lock:
                         metrics["frames_finalized"] += 1
                         metrics["bytes_finalized"] += dest.stat().st_size
-                        metrics["latest_image"] = name
-                        metrics["latest_sequence"] = seq
-                    if selected_format == "png":
-                        monitor = config.get("monitor", {})
-                        jpeg_preview(session/"monitor", image, config["durable"],
-                                     monitor.get("preview_max_width", 1600), monitor.get("preview_jpeg_quality", 85))
-                    else:
-                        latest(session / "monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
-                    with lock:
-                        metrics["preview_sequence"] = seq
+                        metrics["image_write_seconds_total"] += time.perf_counter() - write_started
+                        if seq > (metrics["latest_sequence"] or 0):
+                            metrics["latest_image"] = name
+                            metrics["latest_sequence"] = seq
+                    transferred = offer_preview(seq, name, image)
                 finally:
-                    if hasattr(image, "close"):
-                        image.close()
+                    if not transferred:
+                        close_frame(image)
                     q.task_done()
         except BaseException as exc:
-            errors.put(str(exc))
-            worker_failed.set()
+            with lock:
+                fatal_errors.append(str(exc))
             stop.set()
 
     try:
@@ -160,14 +233,22 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
             raise ValueError("invalid camera cadence, quality or queue size")
         if not isinstance(c.get("png_compress_level", 1), int) or not 0 <= c.get("png_compress_level", 1) <= 9:
             raise ValueError("PNG compression level must be an integer from 0 to 9")
+        if not isinstance(c.get("writer_workers", 3), int) or not 1 <= c.get("writer_workers", 3) <= 4:
+            raise ValueError("writer_workers must be an integer from 1 to 4")
+        if c.get("png_strategy", "rle") not in PNG_STRATEGIES:
+            raise ValueError("PNG strategy must be default, rle or huffman")
         source = SimulatedCamera(c) if simulate else PiCamera(c)
         # Resume numbering past both complete files and crash remnants.
         existing = [int(p.name.lstrip(".").split(".")[0]) for p in (session / "images").iterdir()
                     if p.name.lstrip(".").split(".")[0].isdigit()]
         sequence = max(existing, default=0)
         status.data["state"] = "recording"
-        worker = threading.Thread(target=writer, name="image-writer")
-        worker.start()
+        preview_thread = threading.Thread(target=preview_writer, name="preview-writer")
+        preview_thread.start()
+        for index in range(c.get("writer_workers", 3)):
+            worker = threading.Thread(target=writer, name=f"image-writer-{index+1}")
+            worker.start()
+            workers.append(worker)
         due = time.monotonic()
         period = 1 / c["fps"]
         while not stop.is_set():
@@ -196,9 +277,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                         metrics["cadence_missed"] += skipped
                     status.error(f"camera cadence missed {skipped} scheduled captures")
                     due += skipped * period
-            with lock:
-                status.data.update(metrics, queue_depth=q.qsize())
-            status.tick()
+            update_status()
             stop.wait(min(.02, max(0, due - time.monotonic())))
     except BaseException as exc:
         failure = exc
@@ -211,13 +290,17 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                 source.close()
             except Exception as exc:
                 failure = failure or exc
-        while worker and worker.is_alive():
-            worker.join(timeout=.05)
-            with lock:
-                status.data.update(metrics, queue_depth=q.qsize())
-            status.tick()
-        if worker_failed.is_set():
-            failure = RuntimeError(errors.get())
+        while any(worker.is_alive() for worker in workers):
+            for worker in workers:
+                worker.join(timeout=.02)
+            update_status()
+        writers_done.set()
+        while preview_thread and preview_thread.is_alive():
+            preview_thread.join(timeout=.05)
+            update_status()
+        drain_errors()
+        if fatal_errors:
+            failure = RuntimeError(fatal_errors[0])
         # A failed writer may leave acquired frames unfinalized. Report all of them.
         if failure:
             status.error(failure)
@@ -225,6 +308,11 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                 metrics["frames_dropped"] = metrics["frames_acquired"] - metrics["frames_finalized"]
         with lock:
             status.data.update(metrics, queue_depth=q.qsize(), elapsed_seconds=time.monotonic()-start)
+        try:
+            import resource
+            status.data["peak_rss_bytes"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+        except ImportError:
+            pass
         status.data["state"] = "error" if failure else "stopped"
         status.publish()
     if failure:

@@ -214,6 +214,30 @@ class Coordinator(unittest.TestCase):
             self.assertEqual(proc.returncode,2)
             self.assertFalse((root/"captures").exists())
 
+    def test_stop_command_drains_checkout_and_preserves_unrelated_server(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,_=self.config(root)
+            isolated=root/"app"
+            shutil.copytree(ROOT/"station",isolated/"station",ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT/"dashboard/dist",isolated/"dashboard/dist")
+            (isolated/"target/release").mkdir(parents=True)
+            shutil.copy2(ROOT/"target/release/audio-capture",isolated/"target/release/audio-capture")
+            proc=self.launch(root,config,60,extra_args=("--no-gpio",),repo=isolated)
+            unrelated=subprocess.Popen([sys.executable,"-m","http.server","0","--bind","127.0.0.1","--directory",str(root)],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            try:
+                session,_=self.wait_session(root,proc)
+                time.sleep(.5)
+                stopped=subprocess.run([sys.executable,"-m","station.stop","--timeout","15"],cwd=isolated,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+                self.assertEqual(stopped.returncode,0)
+                proc.wait(timeout=5)
+                self.assertEqual(proc.returncode,0)
+                self.assertIsNone(unrelated.poll())
+                self.assertEqual(inspect(session)["problems"],[])
+            finally:
+                self.cleanup(proc)
+                self.cleanup(unrelated)
+
 
 if __name__ == "__main__":
     unittest.main()
