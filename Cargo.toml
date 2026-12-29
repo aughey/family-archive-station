@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/common", "crates/audio", "crates/gpio"]
+members = ["crates/common", "crates/audio", "crates/gpio", "crates/png-encode"]
 resolver = "2"
 
 [workspace.package]

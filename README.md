@@ -74,6 +74,15 @@ To persist LAN binding, set `"monitor": {"bind": "0.0.0.0"}` in the selected con
 
 Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes GPIO events and updates session outcome. The monitor server exits afterward. A failed collector does not stop the others; its status/error and process exit are reported. A clean shutdown with capture errors produces `complete_with_errors` and exit code 1; it does not claim a gap-free success. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
 
+To stop the station from another terminal, including leftover collectors from this checkout:
+
+```sh
+cd ~/family-archive-station
+sh stop-session.sh
+```
+
+The stop command signals the launcher first so it can drain writes, then handles orphan collectors/monitor processes belonging to this checkout. It checks process identity before signaling and waits up to 30 seconds; use `--timeout 120` if queues need longer. It does not force-kill active writers.
+
 Each start allocates a new sortable session under the box. Collector restarts are intended to use a new session. Audio/image numbering also skips existing evidence and numbered crash remnants. GPIO refuses an existing log rather than appending to a partial trailing line. Never run two instances of the same collector in one session.
 
 ## Hardware-free operation

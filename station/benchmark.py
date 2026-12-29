@@ -31,6 +31,12 @@ def main():
     with (session/"logs/camera.log").open("wb") as log:
         result = subprocess.run(command, cwd=REPO, stdout=log, stderr=log)
     report = inspect(session)
+    camera_status=json.loads((session/"monitor/status/camera.json").read_text())
+    for name in ("writer_workers","png_strategy","peak_rss_bytes","preview_errors","preview_skipped",
+                 "image_write_seconds_total","preview_seconds_total"):
+        report[name]=camera_status.get(name)
+    elapsed=camera_status.get("elapsed_seconds",0)
+    report["finalized_wall_fps"]=report["counts"]["images"]/elapsed if elapsed else None
     degraded = bool(report["frames_dropped"] or report["cadence_missed"])
     outcome = "error" if result.returncode or report["problems"] else "complete_with_errors" if degraded else "complete"
     metadata.update(ended_at=now(), outcome=outcome)
