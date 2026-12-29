@@ -50,6 +50,7 @@ class ResultsTests(unittest.TestCase):
             root = self.setup_session(folder)
             (root/'monitor/status').mkdir(parents=True)
             (root/'monitor/status/session.json').write_text('{"state":"stopped"}')
+            (root/'monitor/.http-probe').write_bytes(b'ready')
             ui = root/'ui'
             ui.mkdir()
             (ui/'index.html').write_text('viewer')
@@ -65,6 +66,8 @@ class ResultsTests(unittest.TestCase):
                     self.assertEqual(response.read(), b'original')
                 with urlopen(base+'status/session.json') as response:
                     self.assertEqual(json.load(response)['state'], 'stopped')
+                with urlopen(base+'.http-probe') as response:
+                    self.assertEqual(response.read(), b'ready')
                 with urlopen(base) as response:
                     self.assertEqual(response.read(), b'viewer')
                 for path in ('archive/files/documents/%2e%2e/config.json',
