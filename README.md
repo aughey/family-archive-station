@@ -116,6 +116,27 @@ The launcher owns ongoing free-space checks. Direct collector runs are useful fo
 
 ## Evidence and recovery
 
+### Browse session results
+
+In the dashboard, select **Session results** to browse documents and their pages.
+Each page shows its finalized camera frames, a link to each full-resolution original,
+playable narration WAVs, and expandable raw document/page/image/audio metadata and
+capture manifests. Pages without photographs remain listed. The inventory refreshes
+every five seconds during capture; binaries appear once their JSON sidecars exist.
+
+To reopen a completed session without starting capture, run from this checkout:
+
+```sh
+python3 -m station.monitor --session "/path/to/BOX-001/session-YYYYMMDDTHHMMSSZ" --port 8080
+```
+
+Open <http://127.0.0.1:8080/#results>. Build the dashboard first with
+`cd dashboard` and `npm ci` / `npm run build`. The viewer uses this checkout's built
+dashboard, including for older sessions, and reads the selected session in place.
+It does not modify captured evidence. Add `--bind 0.0.0.0` for LAN viewing. Stop the
+viewer with Ctrl+C. Document/page browsing requires a document-workflow session;
+older continuous captures have no document/page structure.
+
 For exFAT drives, choose `--preview-mode copy`, or set `"preview_mode": "copy"` inside the configuration's `monitor` object. Legacy JPEG `symlink` mode requires symlink support; an incompatible drive is rejected **before recording starts** with an actionable message. Do not format a drive just to work around this error.
 
 Copy mode publishes a complete regular `monitor/latest.jpg` through a unique temporary file and atomic replacement, after the original image and sidecar are finalized. PNG archives get a separately encoded JPEG derivative; legacy JPEG archives copy the finalized JPEG in this mode. It retains one extra preview and performs an additional preview write per image. Original images and WAVs keep the same immutable publication contract. Startup verifies no-overwrite rename and reading an old open preview across replacement on the selected filesystem; unsupported publication behavior still aborts. This checks live visibility, not power-loss durability. Symlink mode remains available for legacy JPEG archives on supporting Linux filesystems.

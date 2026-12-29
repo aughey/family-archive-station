@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Common, Streams, validCommon } from './contracts';
 import './style.css';
+import { Results } from './Results';
 
 type Name = keyof Streams;
 type Snapshot<T> = { value: T | null; failed: boolean };
@@ -103,6 +104,7 @@ function Metric({ label, value }: { label: string; value: React.ReactNode }) { r
 
 function App() {
   const session = useStatus('session');
+  const [view, setView] = useState(location.hash === '#results' ? 'results' : 'live');
   const gpioEnabled = session.value ? (session.value.enabled_collectors?.includes('gpio') ?? true) : false;
   const audio = useStatus('audio'), camera = useStatus('camera'), gpio = useStatus('gpio', gpioEnabled);
   const a = audio.value, c = camera.value, g = gpio.value, s = session.value;
@@ -141,6 +143,8 @@ function App() {
   return <main>
     <header><div><div className="eyebrow">FAMILY ARCHIVE / ACQUISITION STATION</div><h1>{s?.box_id ?? 'Waiting for session'} <span>{s?.session_id ?? 'Connecting to local files…'}</span></h1></div><div className="session-clock">{duration(elapsed)}<small>SESSION ELAPSED</small></div></header>
     {simulated && simulated.length > 0 && <div className="simulation">SIMULATED SOURCES: {simulated.join(', ')} · Test data</div>}
+    <nav className="view-tabs" aria-label="Session views"><button type="button" aria-pressed={view === 'live'} onClick={() => { setView('live'); location.hash = 'live'; }}>Live capture</button><button type="button" aria-pressed={view === 'results'} onClick={() => { setView('results'); location.hash = 'results'; }}>Session results</button></nav>
+    {view === 'results' ? <Results/> : <>
     {warnings.length > 0 && <div className="warnings" role="alert">{warnings.join(' · ')}</div>}
     <div className="layout"><section className="document"><div className="panel-heading"><h2>Document camera</h2><Badge label={health(camera, clock)} /></div><div className="preview">{preview.url ? <div className="preview-stage"><img src={preview.url} alt="Latest complete overhead camera capture"/>{c?.focus_roi && c.width && c.height && <svg className="focus-overlay" viewBox={`0 0 ${c.width} ${c.height}`} aria-label="Central focus measurement area"><rect {...c.focus_roi} vectorEffect="non-scaling-stroke"/></svg>}</div> : <div className="waiting">Waiting for the first complete image<span>Acquisition runs independently of this display.</span></div>}</div><div className="preview-caption"><span>FRAME {num(c?.preview_sequence ?? c?.latest_sequence)} · JPEG VIEW · ARCHIVE {c?.width ?? '—'} × {c?.height ?? '—'}</span><span>{c?.last_acquisition_time ?? 'No image timestamp'}{preview.failed ? ' · Preview unavailable; retaining last image' : ''}</span></div></section>
     <aside><section className="focus-panel"><div className="panel-heading"><h2>Focus calibration</h2><span className="quiet">HIGHER IS SHARPER</span></div><div className={`focus-reading${focusDelayed || camera.failed ? ' delayed' : ''}`} aria-live="polite" aria-atomic="true"><strong>{num(c?.focus_score)}</strong><span>Laplacian variance</span></div><div className="focus-reference"><span>Peak {num(focusPeak?.session === c?.session_id ? focusPeak?.score : null)}</span><button type="button" onClick={() => setFocusPeak(c?.focus_score == null ? null : { session: c.session_id, score: c.focus_score })}>Reset peak</button></div><p className="footnote">Place a high-contrast target inside the marked center box. Turn the focus ring slowly and aim for the highest reading. Keep the target, lighting and exposure fixed.</p><p className="footnote">{c?.focus_roi ? `${c.focus_roi.width} × ${c.focus_roi.height} original pixels` : 'Waiting for focus measurement'}{c?.focus_sequence != null ? ` · Frame ${num(c.focus_sequence)}` : ''}{focusAge !== null ? ` · ${num(focusAge)} s ago` : ''}{focusDelayed ? ' · Reading delayed' : ''}{camera.failed ? ' · Status unavailable' : ''}{c?.simulated ? ' · SIMULATED' : ''}</p></section>
@@ -148,6 +152,7 @@ function App() {
     <section><div className="panel-heading"><h2>Narration audio</h2><Badge label={health(audio, clock)}/></div><p className="device">{a?.device ?? 'Waiting for audio device'}</p><div className="level" aria-label="Audio peak level"><div style={{width: `${a?.peak_dbfs == null ? 0 : Math.max(0, Math.min(100, (a.peak_dbfs+60)/60*100))}%`}}/></div><div className="level-caption"><span>{a?.simulated ? 'SIMULATED' : `${num(a?.sample_rate_hz)} Hz · mono PCM`}</span><span>{a?.peak_dbfs == null ? 'No level' : `${num(a.peak_dbfs)} dBFS`}</span></div><div className="metrics"><Metric label="Audio elapsed" value={a?.elapsed_seconds === undefined ? '—' : duration(a.elapsed_seconds)}/><Metric label="WAV segments" value={num(a?.segments_finalized)}/><Metric label="Lost samples" value={num(a?.lost_samples)}/><Metric label="Queue overflows" value={num(a?.overflows)}/></div></section>
     {gpioEnabled && <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(gpio, clock)}/></div><div className="buttons">{[0,1,2,3].map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{i+1}</b><span>{g?.buttons?.[i] === undefined ? 'UNKNOWN' : g.buttons[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>}
     <section><div className="panel-heading"><h2>Local storage</h2><Badge label={health(session, clock)}/></div><div className="storage">{gb(s?.free_bytes)}<small>FREE</small></div><p className="footnote">Warning {gb(s?.warn_free_bytes)} · Stop {gb(s?.min_free_bytes)}</p></section></aside></div>
+    </>}
     <footer><span>LOCAL ACQUISITION · ORIGINAL EVIDENCE · UTC TIMESTAMPS</span><span>Read-only monitor · Stop with Ctrl+C in the launcher</span></footer>
   </main>;
 }
