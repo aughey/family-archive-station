@@ -32,7 +32,7 @@ def main():
         result = subprocess.run(command, cwd=REPO, stdout=log, stderr=log)
     report = inspect(session)
     camera_status=json.loads((session/"monitor/status/camera.json").read_text())
-    for name in ("writer_workers","png_strategy","peak_rss_bytes","preview_errors","preview_skipped",
+    for name in ("writer_workers","png_encoder","png_preset","png_strategy","peak_rss_bytes","preview_errors","preview_skipped",
                  "image_write_seconds_total","preview_seconds_total"):
         report[name]=camera_status.get(name)
     elapsed=camera_status.get("elapsed_seconds",0)

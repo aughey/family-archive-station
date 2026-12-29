@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
 import signal
+import subprocess
 import threading
 import time
 import zlib
@@ -13,6 +15,11 @@ from pathlib import Path
 from .common import Status, jpeg_preview, latest, now, publish_new, temporary, write_json
 
 PNG_STRATEGIES = {"default":zlib.Z_DEFAULT_STRATEGY,"rle":zlib.Z_RLE,"huffman":zlib.Z_HUFFMAN_ONLY}
+
+
+def native_encoder():
+    name = "png-encode.exe" if os.name == "nt" else "png-encode"
+    return Path(__file__).resolve().parent.parent/"target/release"/name
 
 
 def archive_format(c):
@@ -34,7 +41,14 @@ def publish_image(image, dest: Path, c, durable=False):
         options = dict(quality=c.get("jpeg_quality", 95))
     temp = temporary(dest)
     with temp.open("xb") as output:
-        image.save(output, format=selected.upper(), **options)
+        if selected == "png" and c.get("png_encoder", "pillow") == "rust":
+            command=[str(native_encoder()),"--width",str(image.width),"--height",str(image.height),
+                     "--preset",c.get("png_preset","fast")]
+            result=subprocess.run(command,input=image.tobytes(),stdout=output,stderr=subprocess.PIPE,timeout=30)
+            if result.returncode:
+                raise RuntimeError("native PNG encoder failed: "+result.stderr.decode(errors="replace")[-1500:])
+        else:
+            image.save(output, format=selected.upper(), **options)
         output.flush()
     publish_new(temp, dest, durable)
 
@@ -106,6 +120,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                    archive_format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
                    lossless=selected_format == "png", preview_format="JPEG", preview_sequence=None,
                    writer_workers=c.get("writer_workers", 3), png_strategy=c.get("png_strategy", "rle"),
+                   png_encoder=c.get("png_encoder", "pillow"), png_preset=c.get("png_preset", "fast"),
                    preview_skipped=0, preview_errors=0, image_write_seconds_total=0.0,
                    preview_seconds_total=0.0)
     errors = queue.Queue()
@@ -206,8 +221,12 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                                    format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
                                    lossless=selected_format == "png", metadata=effective)
                     if selected_format == "png":
-                        sidecar["png_compress_level"] = c.get("png_compress_level", 1)
-                        sidecar["png_strategy"] = c.get("png_strategy", "rle")
+                        sidecar["png_encoder"] = c.get("png_encoder", "pillow")
+                        if c.get("png_encoder", "pillow") == "rust":
+                            sidecar["png_preset"] = c.get("png_preset", "fast")
+                        else:
+                            sidecar["png_compress_level"] = c.get("png_compress_level", 1)
+                            sidecar["png_strategy"] = c.get("png_strategy", "rle")
                     else:
                         sidecar["jpeg_quality"] = c.get("jpeg_quality", 95)
                     write_json(dest.with_suffix(".json"), sidecar, config["durable"], immutable=True)
@@ -237,6 +256,10 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
             raise ValueError("writer_workers must be an integer from 1 to 4")
         if c.get("png_strategy", "rle") not in PNG_STRATEGIES:
             raise ValueError("PNG strategy must be default, rle or huffman")
+        if c.get("png_encoder", "pillow") not in ("pillow","rust") or c.get("png_preset", "fast") not in ("fast","fastest"):
+            raise ValueError("invalid PNG encoder or preset")
+        if selected_format == "png" and c.get("png_encoder", "pillow") == "rust" and not native_encoder().is_file():
+            raise RuntimeError("build the native encoder: cargo build --release --locked -p png-encode")
         source = SimulatedCamera(c) if simulate else PiCamera(c)
         # Resume numbering past both complete files and crash remnants.
         existing = [int(p.name.lstrip(".").split(".")[0]) for p in (session / "images").iterdir()

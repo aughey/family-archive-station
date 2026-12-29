@@ -59,6 +59,8 @@ def validate(c):
         raise ValueError("camera.writer_workers must be an integer from 1 to 4")
     if cam.get("png_strategy", "rle") not in ("default", "rle", "huffman"):
         raise ValueError("camera.png_strategy must be default, rle or huffman")
+    if cam.get("png_encoder", "pillow") not in ("pillow","rust") or cam.get("png_preset", "fast") not in ("fast","fastest"):
+        raise ValueError("invalid PNG encoder or preset")
     monitor = c.get("monitor", {})
     if not 1 <= monitor.get("preview_jpeg_quality", 85) <= 100 or not 1 <= monitor.get("preview_max_width", 1600) <= 8192:
         raise ValueError("invalid monitor preview quality or width")
@@ -229,6 +231,8 @@ def main():
         p.error("duration must be positive")
     # Validate prerequisites before allocating a session.
     binaries = ["audio-capture"] + (["gpio-capture"] if gpio_enabled(c) else [])
+    if str(c["camera"].get("format","png")).lower()=="png" and c["camera"].get("png_encoder","pillow")=="rust":
+        binaries.append("png-encode")
     for name in binaries:
         if not (REPO / "target/release" / name).is_file():
             p.error("build the Rust collectors first: cargo build --release --locked")

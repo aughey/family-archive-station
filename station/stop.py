@@ -45,6 +45,8 @@ def role(process, repo, launcher_pids=()):
     executable=Path(args[0])
     if not executable.is_absolute():
         executable=process.cwd/executable
+    if executable.resolve() == repo/"target/release/png-encode":
+        return "encoder"
     if executable.resolve() in (repo/"target/release/audio-capture",repo/"target/release/gpio-capture"):
         return "collector"
     if module == "http.server" and "--directory" in args:
@@ -106,10 +108,10 @@ def main():
             print("Archive station stopped." if found else "No archive station processes are running.")
             return
         found=True
-        launchers={p.pid for p,kind in active if kind=="launcher"}
+        owned_parents={p.pid for p,_ in active}
         for process,kind in active:
             identity=(process.pid,process.started)
-            if identity in sent or (kind!="launcher" and process.parent in launchers):
+            if identity in sent or (kind!="launcher" and process.parent in owned_parents):
                 continue
             if terminate(process):
                 print(f"Stopping {kind} PID {process.pid}",flush=True)

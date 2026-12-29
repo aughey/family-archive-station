@@ -121,6 +121,21 @@ class Files(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "Linux session contract")
 class CameraIntegration(unittest.TestCase):
+    def test_native_png_preserves_rgb_with_independent_decoder(self):
+        from PIL import Image
+        from station.camera import native_encoder,publish_image
+        if not native_encoder().is_file():
+            self.skipTest("build release png-encode first")
+        pixels=bytes((i*37+i//7)%256 for i in range(64*48*3))
+        image=Image.frombytes("RGB",(64,48),pixels)
+        with tempfile.TemporaryDirectory() as td:
+            for preset in ("fast","fastest"):
+                dest=Path(td)/(preset+".png")
+                publish_image(image,dest,{"format":"png","png_encoder":"rust","png_preset":preset})
+                with Image.open(dest) as decoded:
+                    self.assertEqual(decoded.mode,"RGB")
+                    self.assertEqual(decoded.tobytes(),pixels)
+        image.close()
     def test_png_preserves_every_rgb_byte_and_preview_is_separate(self):
         from PIL import Image
         from station.camera import publish_image
