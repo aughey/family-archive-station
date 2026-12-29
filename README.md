@@ -44,6 +44,8 @@ New captures archive full-resolution **PNG** files directly from the camera's 8-
 
 PNG requires substantially more storage and encoding work than JPEG. Benchmark the actual scene/drive, watch dropped-frame and missed-cadence counters, and choose a sustainable capture rate. It does not recover detail absent from the camera's RGB output. [Pillow PNG compression settings](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#png) document the speed/size control.
 
+The PNG default is **0.2 fps: one image every five seconds**, chosen conservatively for the tested Pi 4. The tested scene could not sustain 1 fps PNG encoding. `--fps` overrides the rate; use higher rates only after measuring encoder throughput and drop counts on the target hardware. Compression level 0 also preserves every pixel but makes substantially larger files and did not sustain 1 fps in testing.
+
 Audio and camera capture run by default; GPIO is disabled. Use `--no-gpio` to force audio/camera-only operation with an older configuration. This mode needs no GPIO device, chip mapping, GPIO binary or event log; the dashboard hides the buttons panel. When buttons are wired later, set `gpio.enabled` to `true` (or pass `--gpio`) and configure the chip/offsets before starting. `--simulate-gpio` explicitly enables simulated buttons; `--simulate` alone preserves the configured GPIO enablement.
 
 For an audio/camera-only installation, `cargo build --release --locked -p audio-capture` builds the only required Rust binary. The camera collector uses Python/Picamera2. Install `gpiod` and build `gpio-capture` only when adding physical buttons.

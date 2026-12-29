@@ -69,3 +69,23 @@ The operator attached an external exFAT drive. Default symlink mode correctly re
 All seventeen Python tests passed, including concurrent regular-preview replacement with an old descriptor held open and copy-mode session finalization. The actual exFAT mount passed startup no-overwrite rename and preview-replacement checks. An 18-second simulated acquisition on that drive finalized one valid WAV and eighteen 4056×3040 JPEGs with matching sidecars, zero reported drops/missed cadence and no inspector findings. Eight LAN preview reads returned complete JPEGs. A forced symlink-mode start on the same mount now exits with an actionable message and no traceback before recording begins.
 
 This verifies file publication and capture pipeline operation on the new drive with simulated sources. It does not establish real-camera throughput or microphone behavior on that drive. The Bluetooth microphone was disconnected and a reconnect attempt timed out, so it needs an operator reconnection before live narration capture.
+
+## Lossless PNG follow-up — 2026-12-29
+
+The operator requested lossless archival images. New defaults and both deployed Pi profiles use full-resolution PNG encoded directly from the acquired 8-bit RGB pixels, with no JPEG intermediate. Older JPEG originals are preserved. The separate JPEG dashboard derivative is limited to a 1600-pixel bounding box by default and cannot alter archived pixels. Metadata identifies format, lossless encoding, RGB/8-bit depth and compression level. The inspector supports both JPEG and PNG, including mixed sessions.
+
+All twenty Python tests passed. The new pixel test round-trips a detailed RGB pattern through PNG at compression levels 0, 1 and 9 and compares every source byte. It also verifies that generating a resized JPEG preview leaves those source pixels unchanged. A regression test verifies that final PNG and preview publication sequences agree. The production dashboard build and corresponding GitHub Actions passed.
+
+Real IMX477 captures on the external exFAT drive measured:
+
+| PNG setting | Requested fps | Selected / saved | Drops / missed cadence | Mean PNG | Elapsed including startup/drain |
+|---|---:|---:|---:|---:|---:|
+| Compression level 1 | 1 | 12 / 6 | 6 / 0 | 17.91 MB | 24.78 s |
+| Compression level 0 | 1 | 12 / 8 | 4 / 0 | 37.01 MB | 19.88 s |
+| Compression level 1 | 0.2 | 12 / 12 | 0 / 0 | 18.03 MB | 59.40 s |
+
+All finalized images decoded at 4056×3040 with matching sidecars and no inspector findings. The successful 0.2 fps run spanned 53.583 s between archived acquisition timestamps (0.205 interval fps). Twelve frames is a bounded smoke test, not an all-day reliability result. At the tested scene's mean size, 0.2 fps uses about 13.0 decimal GB/hour for images, plus audio.
+
+Profiling one acquired frame separately measured about 2.95 s for PNG level 1, 1.24 s for PNG level 0, and 0.58 s for the viewing preview. A buffered file write took under 0.1 s in that probe; that is not a durable disk-throughput benchmark. The drive was attached at USB 2 link speed during these tests. These measurements do not promise that changing ports will overcome the encoder's CPU cost.
+
+To favor preserving lossless captures without queue drops, the sample and deployed Pi cadence is now 0.2 fps (one image every five seconds), with PNG level 1. The operator was offered a choice between a lower cadence and retaining 1 fps with reported drops; the conservative lower cadence was selected while awaiting a preference. `--fps` remains an explicit override. Hardware and scene changes require new throughput measurements. Existing originals were not rewritten or deleted.
