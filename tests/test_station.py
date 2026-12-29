@@ -173,6 +173,11 @@ class CameraIntegration(unittest.TestCase):
             self.assertEqual(meta["format"],"PNG")
             self.assertTrue(meta["lossless"])
             self.assertNotIn("jpeg_quality",meta)
+            status=json.loads((root/"monitor/status/camera.json").read_text())
+            self.assertGreaterEqual(status["focus_score"],0)
+            self.assertEqual(status["focus_sequence"],status["preview_sequence"])
+            self.assertEqual(status["focus_timestamp"],json.loads((root/f'images/{status["focus_sequence"]:06}.json').read_text())["timestamp"])
+            self.assertEqual(status["focus_roi"],dict(x=0,y=0,width=320,height=240))
             legacy=root/"images/000004.jpg"
             Image.new("RGB",(320,240)).save(legacy)
             write_json(legacy.with_suffix(".json"),{"sequence":4,"filename":legacy.name,"width":320,"height":240,"timestamp":now()})

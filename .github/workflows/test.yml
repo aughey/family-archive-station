@@ -11,7 +11,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev python3-pil
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev python3-pil python3-numpy
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --locked
       - run: npm ci && npm run build

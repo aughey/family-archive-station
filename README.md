@@ -7,7 +7,7 @@ Independent continuous audio and full-resolution camera recording for Raspberry 
 Install the Pi OS packages below if missing. Picamera2 comes from the OS, not a separate pip camera stack. Rust stable and Node 22+ are build dependencies; Node is not used during acquisition.
 
 ```sh
-sudo apt-get install python3-picamera2 python3-pil libasound2-dev pkg-config
+sudo apt-get install python3-picamera2 python3-pil python3-numpy libasound2-dev pkg-config
 git clone https://github.com/aughey/family-archive-station.git
 cd family-archive-station
 cargo build --release --locked
@@ -49,6 +49,12 @@ On the commissioned Pi 4, the optimized native pipeline saved 100/100 full-resol
 PNG preserves the camera's processed 8-bit RGB output. DNG can retain raw sensor data for later development and is a possible future archival-master format; it is not implemented here. TIFF without compression would be about 37 MB per frame and exceeds the measured drive throughput at 1 fps. Existing originals are never converted or rewritten.
 
 Audio and camera capture run by default; GPIO is disabled. Use `--no-gpio` to force audio/camera-only operation with an older configuration. This mode needs no GPIO device, chip mapping, GPIO binary or event log; the dashboard hides the buttons panel. When buttons are wired later, set `gpio.enabled` to `true` (or pass `--gpio`) and configure the chip/offsets before starting. `--simulate-gpio` explicitly enables simulated buttons; `--simulate` alone preserves the configured GPIO enablement.
+
+### Focus calibration
+
+The dashboard's **Focus calibration** panel shows variance of the signed four-neighbour Laplacian on a centered 512 × 512 native-resolution grayscale crop (smaller for smaller images). The green box marks the measured area. The score is calculated from the original RGB frame before JPEG compression or preview resizing. It updates with completed previews at the configured capture cadence; frame number, reading age and delayed/unavailable status remain visible.
+
+Place a stationary, high-contrast printed pattern inside the box at the same height as the documents. Keep lighting and exposure/gain fixed, turn the lens focus ring slowly, and look for the highest score. Allow each reading to catch up after moving the ring. **Peak** holds the highest reading seen in this browser since opening the page or pressing **Reset peak**; it resets for a new session. Reset it after changing the target, lighting or exposure. This is a relative sharpness aid, not a universal pass/fail threshold; noise, motion and contrast affect the number. The [Laplacian is a second spatial derivative](https://docs.opencv.org/5.0/tutorials/imgproc/imgtrans/laplace_operator/laplace_operator.html); this implementation uses NumPy and does not require OpenCV. It runs in the preview worker and does not alter archival pixels.
 
 For an audio/camera-only installation, `cargo build --release --locked -p audio-capture -p png-encode` builds the required Rust binaries. The camera collector uses Python/Picamera2 and the native PNG helper. Install `gpiod` and build `gpio-capture` only when adding physical buttons.
 

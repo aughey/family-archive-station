@@ -13,6 +13,7 @@ import zlib
 from pathlib import Path
 
 from .common import Status, jpeg_preview, latest, now, publish_new, temporary, write_json
+from .focus import measure_focus
 
 PNG_STRATEGIES = {"default":zlib.Z_DEFAULT_STRATEGY,"rle":zlib.Z_RLE,"huffman":zlib.Z_HUFFMAN_ONLY}
 
@@ -122,7 +123,9 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                    writer_workers=c.get("writer_workers", 3), png_strategy=c.get("png_strategy", "rle"),
                    png_encoder=c.get("png_encoder", "pillow"), png_preset=c.get("png_preset", "fast"),
                    preview_skipped=0, preview_errors=0, image_write_seconds_total=0.0,
-                   preview_seconds_total=0.0, first_acquisition_time=None, startup_seconds=None)
+                   preview_seconds_total=0.0, first_acquisition_time=None, startup_seconds=None,
+                   focus_score=None, focus_sequence=None, focus_timestamp=None, focus_roi=None,
+                   focus_method="laplacian_variance_rgb8_center_v1")
     errors = queue.Queue()
     fatal_errors = []
     acquired_done = threading.Event()
@@ -137,7 +140,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
         if hasattr(image, "close"):
             image.close()
 
-    def offer_preview(seq, name, image):
+    def offer_preview(seq, name, image, at):
         nonlocal highest_preview_offered
         with preview_lock:
             if seq <= highest_preview_offered:
@@ -154,17 +157,18 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                 preview_q.task_done()
                 with lock:
                     metrics["preview_skipped"] += 1
-            preview_q.put_nowait((seq, name, image))
+            preview_q.put_nowait((seq, name, image, at))
         return True
 
     def preview_writer():
         while not writers_done.is_set() or not preview_q.empty():
             try:
-                seq, name, image = preview_q.get(timeout=.05)
+                seq, name, image, at = preview_q.get(timeout=.05)
             except queue.Empty:
                 continue
             try:
                 started = time.perf_counter()
+                focus = measure_focus(image)
                 if selected_format == "png":
                     monitor = config.get("monitor", {})
                     jpeg_preview(session/"monitor", image, config["durable"],
@@ -174,6 +178,9 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                     latest(session/"monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
                 with lock:
                     metrics["preview_sequence"] = seq
+                    metrics.update(focus_score=focus["score"] if focus else None,
+                                   focus_roi=focus["roi"] if focus else None,
+                                   focus_sequence=seq, focus_timestamp=at)
                     metrics["preview_seconds_total"] += time.perf_counter() - started
             except Exception as error:
                 with lock:
@@ -237,7 +244,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                         if seq > (metrics["latest_sequence"] or 0):
                             metrics["latest_image"] = name
                             metrics["latest_sequence"] = seq
-                    transferred = offer_preview(seq, name, image)
+                    transferred = offer_preview(seq, name, image, at)
                 finally:
                     if not transferred:
                         close_frame(image)
