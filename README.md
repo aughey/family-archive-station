@@ -44,12 +44,12 @@ The default workflow organizes capture by **document and page**. One capture pro
 | --- | --- |
 | **0** | Close the previous document and start a new document at page 1, with a new narration WAV. |
 | **1** | Capture the current page in landscape, then open the next page and its narration WAV. |
-| **2** | Capture the current page in portrait (90 degrees clockwise), then open the next page and its narration WAV. |
+| **2** | Capture the current page in portrait (90 degrees counterclockwise in the supplied profile), then open the next page and its narration WAV. |
 | Other configured keys | Log annotation press/release events. Enter is an annotation in document mode. |
 
 The microphone stays open across page changes. Audio is split at the key-event timestamp rather than restarting the device, so samples are neither intentionally dropped nor duplicated. Narration is retained for the next page even if that page is never photographed. Audio before the first 0 is preserved under `unassigned/audio/`. Press 0 before the first page capture; a page-capture key without an active document is logged and reported as rejected. Holding a key does not repeat its action.
 
-The camera continuously buffers unencoded full-resolution **4056 by 3040** frames in RAM while publishing a smaller live preview. A page-capture press selects up to the **five nearest preceding frames and five first following frames** within half a second each side: **ten images maximum per page**. Lower frame rates produce fewer images. Background workers save the chosen full-resolution PNGs, smaller JPEG derivatives and JSON metadata. Portrait originals use a lossless pixel transpose; configure `documents.portrait_rotation_degrees` as 90 or 270 to choose direction. Frame writing does not run on the acquisition or input thread.
+The camera continuously buffers unencoded full-resolution **4056 by 3040** frames in RAM while publishing a smaller live preview. A page-capture press selects up to the **five nearest preceding frames and five first following frames** within half a second each side: **ten images maximum per page**. Lower frame rates produce fewer images. Background workers save the chosen full-resolution PNGs, smaller JPEG derivatives and JSON metadata. Capture rotation uses a lossless pixel transpose, applied to originals and their preview derivatives. The commissioned camera mount uses `documents.landscape_rotation_degrees: 180` and `documents.portrait_rotation_degrees: 270` (90 degrees counterclockwise). Angles are clockwise; landscape accepts 0 or 180 and portrait accepts 90 or 270. Configurations omitting these fields retain the older 0/90 behavior. Existing sessions keep their recorded orientation. Frame writing does not run on the acquisition or input thread.
 
 After reconnecting and mounting the SSD, start it yourself:
 

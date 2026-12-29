@@ -24,6 +24,22 @@ class DocumentAudioTests(unittest.TestCase):
     def event(self, code, sequence):
         return dict(sequence=sequence, key_code=code, event='pressed', timestamp='test')
 
+    def test_calibrated_rotations_match_targets_and_saved_page_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = self.config()
+            config['documents'].update(landscape_rotation_degrees=180, portrait_rotation_degrees=270)
+            documents = DocumentSession(root, config, CaptureClock(), lambda *args: None, self.fail)
+            try:
+                documents.handle(self.event(82, 1), 1_000_000_000)
+                for page, code, angle in ((1, 79, 180), (2, 80, 270)):
+                    target = documents.handle(self.event(code, page+1), (page+1)*1_000_000_000)
+                    self.assertEqual(target['rotation_degrees'], angle)
+                    saved = json.loads((root/target['directory']/'page.json').read_text())
+                    self.assertEqual(saved['rotation_degrees'], angle)
+            finally:
+                documents.close(4_000_000_000)
+
     def test_actions_capture_current_page_then_advance_audio(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

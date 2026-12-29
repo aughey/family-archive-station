@@ -69,6 +69,8 @@ def validate(c):
             raise ValueError("document workflow requires integrated audio and triggered capture")
         if c["documents"].get("portrait_rotation_degrees", 90) not in (90, 270):
             raise ValueError("portrait_rotation_degrees must be 90 or 270")
+        if c["documents"].get("landscape_rotation_degrees", 0) not in (0, 180):
+            raise ValueError("landscape_rotation_degrees must be 0 or 180")
         if cam.get("format", "png") != "png":
             raise ValueError("document originals must use lossless PNG")
     import math

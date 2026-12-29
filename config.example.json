@@ -1,6 +1,6 @@
 {
   "integrated_audio": true,
-  "documents": {"enabled": true, "portrait_rotation_degrees": 90},
+  "documents": {"enabled": true, "landscape_rotation_degrees": 180, "portrait_rotation_degrees": 270},
   "status_interval_ms": 250,
   "durable": false,
   "monitor": {"live_preview": true, "preview_fps": 8, "preview_width": 960, "bind": "127.0.0.1", "preview_mode": "copy", "preview_max_width": 1280, "preview_jpeg_quality": 85, "preview_resample": "bilinear"},

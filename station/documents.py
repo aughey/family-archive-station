@@ -41,12 +41,16 @@ class DocumentSession:
         if self.config['durable']:
             os.fsync(self.journal.fileno())
 
+    def _rotation(self, orientation):
+        defaults = {'landscape': 0, 'portrait': 90}
+        return self.config.get('documents', {}).get(orientation+'_rotation_degrees', defaults[orientation])
+
     def _close_page(self, stamp, reason, orientation=None):
         if self.page is None:
             return
         self.page.update(ended_at=self.clock.utc(stamp), end_clock_ns=stamp, state=reason)
         if orientation:
-            self.page.update(orientation=orientation, rotation_degrees=0 if orientation == 'landscape' else self.config.get('documents', {}).get('portrait_rotation_degrees', 90))
+            self.page.update(orientation=orientation, rotation_degrees=self._rotation(orientation))
         self._write(self.context['directory']+'/page.json', self.page)
 
     def _open_page(self, stamp, notify=True):
@@ -93,7 +97,7 @@ class DocumentSession:
                 return None
             orientation = 'landscape' if event['key_code'] == 79 else 'portrait'
             target = dict(self.context, orientation=orientation,
-                          rotation_degrees=0 if orientation == 'landscape' else self.config.get('documents', {}).get('portrait_rotation_degrees', 90))
+                          rotation_degrees=self._rotation(orientation))
             # Broadcast before filesystem metadata work. Acquisition can select
             # the history immediately, and audio can split its held PCM blocks.
             if self.capture:

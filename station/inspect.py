@@ -155,7 +155,7 @@ def inspect(session: Path):
                 image_meta = json.loads(original.with_suffix('.json').read_text())
                 if image_meta['document_id'] != meta['document_id'] or image_meta['page_id'] != meta['page_id']:
                     raise ValueError('image belongs to a different document/page')
-                expected = (image_meta['source_height'], image_meta['source_width']) if image_meta['rotation_degrees'] else (image_meta['source_width'], image_meta['source_height'])
+                expected = (image_meta['source_height'], image_meta['source_width']) if image_meta['rotation_degrees'] in (90, 270) else (image_meta['source_width'], image_meta['source_height'])
                 if (image_meta['width'], image_meta['height']) != expected:
                     raise ValueError('image dimensions do not match orientation rotation')
                 preview = session/image_meta['preview_file']

@@ -158,7 +158,7 @@ class Coordinator(unittest.TestCase):
             c['gpio']['enabled'] = False
             c['keyboard']['enabled'] = True
             c['integrated_audio'] = True
-            c['documents'].update(enabled=True, portrait_rotation_degrees=90)
+            c['documents'].update(enabled=True, landscape_rotation_degrees=180, portrait_rotation_degrees=270)
             c['camera'].update(capture_mode='triggered', fps=.75, max_frames_per_side=5)
             c['monitor'].update(live_preview=True, preview_fps=8, preview_width=320)
             config.write_text(json.dumps(c))

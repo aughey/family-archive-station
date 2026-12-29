@@ -22,6 +22,14 @@ from .documents import DocumentSession
 PNG_STRATEGIES = {"default":zlib.Z_DEFAULT_STRATEGY,"rle":zlib.Z_RLE,"huffman":zlib.Z_HUFFMAN_ONLY}
 
 
+def rotate_capture(image, degrees):
+    """Lossless pixel transpose; metadata angles are clockwise."""
+    from PIL import Image
+    operations = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+                  270: Image.Transpose.ROTATE_90}
+    return image.transpose(operations[degrees]) if degrees else image
+
+
 def native_encoder():
     name = "png-encode.exe" if os.name == "nt" else "png-encode"
     return Path(__file__).resolve().parent.parent/"target/release"/name
@@ -329,7 +337,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                     target = metadata.get("_capture_target")
                     rotation = target.get("rotation_degrees", 0) if target else 0
                     if rotation:
-                        rotated = image.transpose(Image.Transpose.ROTATE_270 if rotation == 90 else Image.Transpose.ROTATE_90)
+                        rotated = rotate_capture(image, rotation)
                         image.close()
                         image = rotated
                     if c["writer_delay_ms"]:
