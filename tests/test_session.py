@@ -33,10 +33,11 @@ class Coordinator(unittest.TestCase):
         path.write_text(json.dumps(c))
         return path,c
 
-    def launch(self, root, config, seconds, extra_args=(), repo=ROOT):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1",0))
-            port=sock.getsockname()[1]
+    def launch(self, root, config, seconds, extra_args=(), repo=ROOT, port=None):
+        if port is None:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1",0))
+                port=sock.getsockname()[1]
         self.port=port
         return subprocess.Popen([sys.executable,"-m","station.session","--root",str(root/"captures"),"--box","TEST","--config",str(config),"--simulate","--duration",str(seconds),"--port",str(port),*extra_args],cwd=repo,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
@@ -100,6 +101,48 @@ class Coordinator(unittest.TestCase):
                 proc.wait(timeout=20)
                 self.assertNotEqual(proc.returncode,0)
                 self.assertEqual(inspect(session)["problems"],[])
+            finally:
+                self.cleanup(proc)
+
+    def test_immediate_monitor_restart_and_active_port_conflict(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,_=self.config(root)
+            proc=self.launch(root,config,30)
+            try:
+                first,_=self.wait_session(root,proc)
+                port=self.port
+                # Let the server actively close the connection, leaving its
+                # endpoint in TIME_WAIT after shutdown.
+                with socket.create_connection(("127.0.0.1",port),timeout=3) as client:
+                    client.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                    response=b""
+                    while block:=client.recv(65536):
+                        response+=block
+                self.assertIn(b"200 OK",response)
+                duplicate=subprocess.run([sys.executable,"-m","station.session",
+                    "--root",str(root/"captures"),"--box","TEST","--config",str(config),
+                    "--simulate","--port",str(port)],cwd=ROOT,capture_output=True,text=True,timeout=10)
+                self.assertNotEqual(duplicate.returncode,0)
+                self.assertIn("already in use",duplicate.stderr)
+                self.assertIn("stop-session.sh",duplicate.stderr)
+                self.assertNotIn("Traceback",duplicate.stderr)
+                self.assertEqual(len(list((root/"captures/TEST").iterdir())),1)
+                self.assertIsNone(proc.poll())
+            finally:
+                self.cleanup(proc)
+            # Prove this test reproduced the original no-reuse bind failure.
+            with socket.socket() as plain:
+                with self.assertRaises(OSError):
+                    plain.bind(("127.0.0.1",port))
+            proc=self.launch(root,config,3,port=port)
+            try:
+                second,_=self.wait_session(root,proc)
+                self.assertNotEqual(first,second)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/status/session.json",timeout=3) as response:
+                    self.assertEqual(json.load(response)["session_id"],second.name)
+                proc.wait(timeout=20)
+                self.assertEqual(proc.returncode,0)
             finally:
                 self.cleanup(proc)
 

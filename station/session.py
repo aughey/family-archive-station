@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import errno
 import ipaddress
 import json
 import os
@@ -189,6 +190,25 @@ def serve_smoke(session, port, host="127.0.0.1", preview_mode="symlink"):
         probe.unlink(missing_ok=True)
 
 
+def check_monitor_address(host, port):
+    """Match the static server's POSIX address reuse during preflight."""
+    try:
+        with socket.socket() as sock:
+            if os.name == "posix":
+                # Like http.server, allow immediate restart after HTTP clients
+                # leave TIME_WAIT sockets. An active listener still conflicts.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+    except OSError as error:
+        if error.errno == errno.EADDRINUSE:
+            raise RuntimeError(
+                f"monitor address {host}:{port} is already in use; "
+                "if another station is running, stop it with sh stop-session.sh, "
+                "or choose a different monitor port with --port 8081; recording has not started"
+            ) from error
+        raise RuntimeError(f"cannot bind monitor address {host}:{port}: {error}") from error
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
@@ -240,8 +260,10 @@ def main():
         p.error("build dashboard first: cd dashboard && npm ci && npm run build")
     if gpio_enabled(c) and not c["simulation"]["gpio"] and not c["gpio"].get("chip"):
         p.error("set gpio.chip after checking gpioinfo, or use --no-gpio (or --simulate-gpio for testing)")
-    with socket.socket() as sock:
-        sock.bind((bind, args.port))
+    try:
+        check_monitor_address(bind, args.port)
+    except RuntimeError as error:
+        p.error(str(error))
     try:
         session, meta = create_session(args.root, args.box, c, args.notes)
     except (OSError, RuntimeError, ValueError) as error:

@@ -91,6 +91,8 @@ sh stop-session.sh
 
 The stop command signals the launcher first so it can drain writes, then handles orphan collectors/monitor processes belonging to this checkout. It checks process identity before signaling and waits up to 30 seconds; use `--timeout 120` if queues need longer. It does not force-kill active writers.
 
+Immediate restart on the same monitor port is supported on Linux even while old HTTP connections remain in `TIME_WAIT`. If a server is still listening, startup exits before allocating a session with an actionable `already in use` message. Stop the existing station with `sh stop-session.sh`, or select another monitor port with `--port 8081`. Startup never stops another server automatically.
+
 Each start allocates a new sortable session under the box. Collector restarts are intended to use a new session. Audio/image numbering also skips existing evidence and numbered crash remnants. GPIO refuses an existing log rather than appending to a partial trailing line. Never run two instances of the same collector in one session.
 
 ## Hardware-free operation
