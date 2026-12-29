@@ -12,6 +12,8 @@ export interface Audio extends Common {
   lost_samples?: number; device_errors?: number;
 }
 export interface Camera extends Common {
+  archive_format?: 'PNG' | 'JPEG'; lossless?: boolean; pixel_format?: string;
+  bits_per_channel?: number; preview_format?: 'JPEG';
   width?: number; height?: number; configured_fps?: number; observed_fps?: number;
   frames_acquired?: number; frames_finalized?: number; frames_dropped?: number;
   cadence_missed?: number; queue_depth?: number; latest_sequence?: number | null;
@@ -53,7 +55,7 @@ export function validCommon(value: unknown, name: string): value is Common {
   for (const key of ['bytes_finalized', 'error_count', 'sample_rate_hz', 'channels', 'bits_per_sample', 'elapsed_seconds', 'samples_acquired', 'bytes_acquired', 'samples_finalized', 'segments_finalized', 'current_segment', 'last_segment', 'peak_dbfs', 'overflows', 'lost_samples', 'device_errors', 'width', 'height', 'configured_fps', 'observed_fps', 'frames_acquired', 'frames_finalized', 'frames_dropped', 'cadence_missed', 'queue_depth', 'latest_sequence', 'event_count', 'free_bytes', 'min_free_bytes', 'warn_free_bytes']) {
     if (fields[key] !== undefined && fields[key] !== null && (typeof fields[key] !== 'number' || !Number.isFinite(fields[key]))) return false;
   }
-  for (const key of ['device', 'box_id', 'latest_image', 'last_acquisition_time', 'ended_at', 'outcome']) {
+  for (const key of ['device', 'box_id', 'latest_image', 'last_acquisition_time', 'ended_at', 'outcome', 'archive_format', 'pixel_format', 'preview_format']) {
     if (fields[key] !== undefined && fields[key] !== null && typeof fields[key] !== 'string') return false;
   }
   return v.schema_version === 1 && v.collector === name && typeof v.session_id === 'string'

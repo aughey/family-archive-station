@@ -196,7 +196,10 @@ class Coordinator(unittest.TestCase):
                 preview=session/"monitor/latest.jpg"
                 self.assertFalse(preview.is_symlink())
                 camera=json.loads((session/"monitor/status/camera.json").read_text())
-                self.assertEqual(preview.read_bytes(),(session/"images"/camera["latest_image"]).read_bytes())
+                self.assertEqual(camera["archive_format"],"PNG")
+                self.assertTrue(camera["latest_image"].endswith(".png"))
+                self.assertTrue(preview.read_bytes().startswith(b"\xff\xd8"))
+                self.assertTrue((session/"images"/camera["latest_image"]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
                 self.assertEqual(inspect(session)["problems"],[])
             finally:
                 self.cleanup(proc)

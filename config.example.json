@@ -1,10 +1,10 @@
 {
   "status_interval_ms": 250,
   "durable": false,
-  "monitor": {"bind": "127.0.0.1", "preview_mode": "symlink"},
+  "monitor": {"bind": "127.0.0.1", "preview_mode": "copy", "preview_max_width": 1600, "preview_jpeg_quality": 85},
   "min_free_bytes": 10000000000,
   "warn_free_bytes": 20000000000,
   "audio": {"device": null, "sample_rate_hz": 44100, "segment_seconds": 60.0, "queue_blocks": 512, "writer_delay_ms": 0},
-  "camera": {"index": 0, "width": 4056, "height": 3040, "fps": 2.0, "jpeg_quality": 95, "queue_frames": 3, "controls": {}, "writer_delay_ms": 0},
+  "camera": {"format": "png", "png_compress_level": 1, "index": 0, "width": 4056, "height": 3040, "fps": 2.0, "jpeg_quality": 95, "queue_frames": 3, "controls": {}, "writer_delay_ms": 0},
   "gpio": {"enabled": false, "chip": null, "offsets": [17, 27, 22, 23], "debounce_ms": 20, "poll_ms": 2}
 }

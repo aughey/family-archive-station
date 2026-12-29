@@ -120,9 +120,53 @@ class Files(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux", "Linux session contract")
 class CameraIntegration(unittest.TestCase):
+    def test_png_preserves_every_rgb_byte_and_preview_is_separate(self):
+        from PIL import Image
+        from station.camera import publish_image
+        from station.common import jpeg_preview
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/"images").mkdir()
+            (root/"monitor").mkdir()
+            pixels=bytes((i*37+i//7)%256 for i in range(64*48*3))
+            image=Image.frombytes("RGB",(64,48),pixels)
+            for sequence,level in enumerate((0,1,9),start=1):
+                dest=root/f"images/{sequence:06}.png"
+                publish_image(image,dest,{"format":"png","png_compress_level":level})
+                with Image.open(dest) as decoded:
+                    self.assertEqual(decoded.format,"PNG")
+                    self.assertEqual(decoded.mode,"RGB")
+                    self.assertEqual(decoded.tobytes(),pixels)
+            jpeg_preview(root/"monitor",image,max_width=32,quality=75)
+            self.assertEqual(image.tobytes(),pixels)
+            with Image.open(root/"monitor/latest.jpg") as preview:
+                self.assertEqual(preview.format,"JPEG")
+                self.assertEqual(preview.size,(32,24))
+            image.close()
+
+    def test_png_collection_and_legacy_jpeg_inspection(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            c=self.session(root,fps=5)
+            c["camera"].update(format="png",queue_frames=3)
+            write_json(root/"config.json",c)
+            subprocess.run([sys.executable,"-m","station.camera","--session",td,"--simulate","--max-frames","3"],cwd=ROOT,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            meta=json.loads((root/"images/000001.json").read_text())
+            self.assertEqual(meta["format"],"PNG")
+            self.assertTrue(meta["lossless"])
+            self.assertNotIn("jpeg_quality",meta)
+            legacy=root/"images/000004.jpg"
+            Image.new("RGB",(320,240)).save(legacy)
+            write_json(legacy.with_suffix(".json"),{"sequence":4,"filename":legacy.name,"width":320,"height":240,"timestamp":now()})
+            report=inspect(root)
+            self.assertEqual(report["counts"]["images"],4)
+            self.assertEqual(report["image_formats"],{"PNG":3,"JPEG":1})
+            self.assertEqual(report["problems"],[])
+
     def session(self, root, delay=0, fps=10, count_size=(320,240)):
         c = json.loads((ROOT/"config.example.json").read_text())
-        c["camera"].update(width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
+        c["camera"].update(format="jpeg",width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
         for sub in ("audio", "images", "gpio", "monitor/status"):
             (root/sub).mkdir(parents=True)
         write_json(root/"session.json", {"session_id": "test", "started_at": now()})

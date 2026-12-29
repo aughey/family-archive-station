@@ -51,9 +51,16 @@ def validate(c):
     if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
         raise ValueError("invalid status interval or storage thresholds")
     a, cam = c["audio"], c["camera"]
+    if str(cam.get("format", "png")).lower() not in ("png", "jpeg"):
+        raise ValueError("camera.format must be png or jpeg")
+    if not isinstance(cam.get("png_compress_level", 1), int) or not 0 <= cam.get("png_compress_level", 1) <= 9:
+        raise ValueError("camera.png_compress_level must be an integer from 0 to 9")
+    monitor = c.get("monitor", {})
+    if not 1 <= monitor.get("preview_jpeg_quality", 85) <= 100 or not 1 <= monitor.get("preview_max_width", 1600) <= 8192:
+        raise ValueError("invalid monitor preview quality or width")
     if not (8000 <= a["sample_rate_hz"] <= 192000 and .001 <= a["segment_seconds"] <= 3600 and 1 <= a["queue_blocks"] <= 4096):
         raise ValueError("invalid audio configuration")
-    if not (0 < cam["fps"] <= 10 and cam["width"] > 0 and cam["height"] > 0 and 1 <= cam["queue_frames"] <= 16 and 1 <= cam["jpeg_quality"] <= 100):
+    if not (0 < cam["fps"] <= 10 and cam["width"] > 0 and cam["height"] > 0 and 1 <= cam["queue_frames"] <= 16 and 1 <= cam.get("jpeg_quality", 95) <= 100):
         raise ValueError("invalid camera configuration")
     if gpio_enabled(c):
         g = c["gpio"]
@@ -112,6 +119,9 @@ def create_session(root: Path, box: str, c, notes=""):
     if not 2024 <= dt.datetime.now(dt.timezone.utc).year <= 2100:
         raise RuntimeError("system UTC clock is implausible; set it before acquisition")
     validate(c)
+    if str(c["camera"].get("format", "png")).lower() == "png":
+        # PNG originals always get a separately encoded regular JPEG preview.
+        c.setdefault("monitor", {})["preview_mode"] = "copy"
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     capabilities(root, c.get("monitor", {}).get("preview_mode", "symlink"))

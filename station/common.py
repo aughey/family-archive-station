@@ -75,6 +75,24 @@ def latest(monitor: Path, filename: str, durable=False, mode="symlink"):
     sync_dir(monitor, durable)
 
 
+def jpeg_preview(monitor: Path, image, durable=False, max_width=1600, quality=85):
+    """Publish a viewing derivative without modifying the archival pixels."""
+    from PIL import Image
+    preview = image.copy()
+    try:
+        preview.thumbnail((max_width, max_width), Image.Resampling.LANCZOS)
+        temp = monitor/f".preview.{uuid.uuid4().hex}.part"
+        with temp.open("xb") as output:
+            preview.save(output, format="JPEG", quality=quality)
+            output.flush()
+            if durable:
+                os.fsync(output.fileno())
+        os.replace(temp, monitor/"latest.jpg")
+        sync_dir(monitor, durable)
+    finally:
+        preview.close()
+
+
 class Status:
     def __init__(self, session: Path, collector: str, config):
         meta = json.loads((session / "session.json").read_text())

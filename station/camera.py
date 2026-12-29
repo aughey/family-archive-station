@@ -1,4 +1,4 @@
-"""Picamera2 acquisition thread, bounded copied-frame queue, JPEG writer."""
+"""Picamera2 acquisition, bounded frame queue, lossless PNG archival writer."""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,30 @@ import threading
 import time
 from pathlib import Path
 
-from .common import Status, latest, now, publish_new, temporary, write_json
+from .common import Status, jpeg_preview, latest, now, publish_new, temporary, write_json
+
+
+def archive_format(c):
+    selected = str(c.get("format", "png")).lower()
+    if selected not in ("png", "jpeg"):
+        raise ValueError("camera.format must be png or jpeg")
+    return selected
+
+
+def publish_image(image, dest: Path, c, durable=False):
+    """Encode original RGB pixels directly, never through a JPEG intermediate."""
+    selected = archive_format(c)
+    if image.mode != "RGB":
+        raise ValueError("camera source must supply RGB pixels")
+    if selected == "png":
+        options = dict(compress_level=c.get("png_compress_level", 1))
+    else:
+        options = dict(quality=c.get("jpeg_quality", 95))
+    temp = temporary(dest)
+    with temp.open("xb") as output:
+        image.save(output, format=selected.upper(), **options)
+        output.flush()
+    publish_new(temp, dest, durable)
 
 
 class SimulatedCamera:
@@ -62,6 +85,7 @@ class PiCamera:
 def run(session: Path, simulate=False, duration=None, max_frames=None):
     config = json.loads((session / "config.json").read_text())
     c = config["camera"]
+    selected_format = archive_format(c)
     status = Status(session, "camera", config)
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -71,7 +95,9 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
     metrics = dict(width=c["width"], height=c["height"], configured_fps=c["fps"],
                    observed_fps=0.0, frames_acquired=0, frames_finalized=0, frames_dropped=0,
                    cadence_missed=0, bytes_finalized=0, queue_depth=0, latest_image=None,
-                   latest_sequence=None, last_acquisition_time=None, simulated=simulate)
+                   latest_sequence=None, last_acquisition_time=None, simulated=simulate,
+                   archive_format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
+                   lossless=selected_format == "png", preview_format="JPEG")
     errors = queue.Queue()
     worker_failed = threading.Event()
     acquired_done = threading.Event()
@@ -93,25 +119,31 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                         image = Image.fromarray(image)
                     if c["writer_delay_ms"]:
                         time.sleep(c["writer_delay_ms"] / 1000)
-                    name = f"{seq:06}.jpg"
+                    name = f"{seq:06}.{'png' if selected_format == 'png' else 'jpg'}"
                     dest = session / "images" / name
-                    temp = temporary(dest)
-                    with temp.open("xb") as f:
-                        image.save(f, format="JPEG", quality=c["jpeg_quality"])
-                        f.flush()
-                    publish_new(temp, dest, config["durable"])
+                    publish_image(image, dest, c, config["durable"])
                     # Preserve scalar and tuple acquisition metadata, no image data.
                     effective = {k: v for k, v in metadata.items() if isinstance(v, (str, int, float, bool, tuple, list))}
                     sidecar = dict(sequence=seq, filename=name, timestamp=at, width=c["width"],
                                    height=c["height"], camera="simulation" if simulate else "IMX477",
-                                   jpeg_quality=c["jpeg_quality"], metadata=effective)
+                                   format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
+                                   lossless=selected_format == "png", metadata=effective)
+                    if selected_format == "png":
+                        sidecar["png_compress_level"] = c.get("png_compress_level", 1)
+                    else:
+                        sidecar["jpeg_quality"] = c.get("jpeg_quality", 95)
                     write_json(dest.with_suffix(".json"), sidecar, config["durable"], immutable=True)
-                    latest(session / "monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
                     with lock:
                         metrics["frames_finalized"] += 1
                         metrics["bytes_finalized"] += dest.stat().st_size
                         metrics["latest_image"] = name
                         metrics["latest_sequence"] = seq
+                    if selected_format == "png":
+                        monitor = config.get("monitor", {})
+                        jpeg_preview(session/"monitor", image, config["durable"],
+                                     monitor.get("preview_max_width", 1600), monitor.get("preview_jpeg_quality", 85))
+                    else:
+                        latest(session / "monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
                 finally:
                     if hasattr(image, "close"):
                         image.close()
@@ -122,15 +154,17 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
             stop.set()
 
     try:
-        if not (0 < c["fps"] <= 10 and c["queue_frames"] > 0 and 1 <= c["jpeg_quality"] <= 100):
+        if not (0 < c["fps"] <= 10 and c["queue_frames"] > 0 and 1 <= c.get("jpeg_quality", 95) <= 100):
             raise ValueError("invalid camera cadence, quality or queue size")
+        if not isinstance(c.get("png_compress_level", 1), int) or not 0 <= c.get("png_compress_level", 1) <= 9:
+            raise ValueError("PNG compression level must be an integer from 0 to 9")
         source = SimulatedCamera(c) if simulate else PiCamera(c)
         # Resume numbering past both complete files and crash remnants.
         existing = [int(p.name.lstrip(".").split(".")[0]) for p in (session / "images").iterdir()
                     if p.name.lstrip(".").split(".")[0].isdigit()]
         sequence = max(existing, default=0)
         status.data["state"] = "recording"
-        worker = threading.Thread(target=writer, name="jpeg-writer")
+        worker = threading.Thread(target=writer, name="image-writer")
         worker.start()
         due = time.monotonic()
         period = 1 / c["fps"]

@@ -12,9 +12,11 @@ def inspect(session: Path):
     counts = {}
     camera_times = []
     sizes = 0
-    for stream, extension in (("audio", ".wav"), ("images", ".jpg")):
+    formats = {}
+    for stream, extensions in (("audio", (".wav",)), ("images", (".jpg", ".jpeg", ".png"))):
         count = 0
-        for binary in sorted((session / stream).glob(f"*{extension}")):
+        binaries = sorted(p for ext in extensions for p in (session/stream).glob(f"*{ext}"))
+        for binary in binaries:
             side = binary.with_suffix(".json")
             if not side.exists():
                 problems.append(f"orphan binary: {stream}/{binary.name}")
@@ -33,16 +35,20 @@ def inspect(session: Path):
                             raise ValueError("truncated WAV data")
                 else:
                     with Image.open(binary) as image:
+                        expected_format = "PNG" if binary.suffix.lower() == ".png" else "JPEG"
+                        if image.format != expected_format or meta.get("format", image.format) != image.format:
+                            raise ValueError("image format mismatch")
                         if image.size != (meta["width"], meta["height"]):
                             raise ValueError("image dimensions mismatch")
                         image.load()
+                        formats[image.format] = formats.get(image.format, 0) + 1
                     camera_times.append(dt.datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00")))
                     sizes += binary.stat().st_size
                 count += 1
             except Exception as exc:
                 problems.append(f"{stream}/{binary.name}: {exc}")
         for side in (session / stream).glob("*.json"):
-            if not side.with_suffix(extension).exists():
+            if not any(side.with_suffix(extension).exists() for extension in extensions):
                 problems.append(f"sidecar missing binary: {stream}/{side.name}")
         counts[stream] = count
     for part in session.rglob("*.part"):
@@ -71,7 +77,9 @@ def inspect(session: Path):
                 frames_acquired=camera_status.get("frames_acquired"),
                 observed_acquisition_fps=camera_status.get("observed_fps"),
                 collector_elapsed_seconds=camera_status.get("elapsed_seconds"),
-                image_bytes=sizes, average_jpeg_bytes=sizes/len(camera_times) if camera_times else None,
+                image_bytes=sizes, image_formats=formats,
+                average_image_bytes=sizes/len(camera_times) if camera_times else None,
+                average_jpeg_bytes=sizes/len(camera_times) if camera_times and set(formats) == {"JPEG"} else None,
                 frames_dropped=camera_status.get("frames_dropped"), cadence_missed=camera_status.get("cadence_missed"),
                 problems=problems)
 
