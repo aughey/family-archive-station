@@ -14,6 +14,7 @@ export interface Audio extends Common {
 export interface Camera extends Common {
   archive_format?: 'PNG' | 'JPEG'; lossless?: boolean; pixel_format?: string;
   bits_per_channel?: number; preview_format?: 'JPEG';
+  preview_sequence?: number | null;
   width?: number; height?: number; configured_fps?: number; observed_fps?: number;
   frames_acquired?: number; frames_finalized?: number; frames_dropped?: number;
   cadence_missed?: number; queue_depth?: number; latest_sequence?: number | null;

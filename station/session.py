@@ -208,6 +208,8 @@ def main():
         p.error("monitor bind must be an IPv4 address, such as 127.0.0.1 or 0.0.0.0")
     c.setdefault("monitor", {})["bind"] = bind
     if args.preview_mode is not None:
+        if args.preview_mode == "symlink" and str(c["camera"].get("format", "png")).lower() == "png":
+            p.error("PNG archives use a separately generated JPEG preview; use --preview-mode copy")
         c["monitor"]["preview_mode"] = args.preview_mode
     if args.fps is not None:
         c["camera"]["fps"] = args.fps

@@ -97,7 +97,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                    cadence_missed=0, bytes_finalized=0, queue_depth=0, latest_image=None,
                    latest_sequence=None, last_acquisition_time=None, simulated=simulate,
                    archive_format=selected_format.upper(), pixel_format="RGB", bits_per_channel=8,
-                   lossless=selected_format == "png", preview_format="JPEG")
+                   lossless=selected_format == "png", preview_format="JPEG", preview_sequence=None)
     errors = queue.Queue()
     worker_failed = threading.Event()
     acquired_done = threading.Event()
@@ -144,6 +144,8 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                                      monitor.get("preview_max_width", 1600), monitor.get("preview_jpeg_quality", 85))
                     else:
                         latest(session / "monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
+                    with lock:
+                        metrics["preview_sequence"] = seq
                 finally:
                     if hasattr(image, "close"):
                         image.close()

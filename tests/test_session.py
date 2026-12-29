@@ -197,12 +197,22 @@ class Coordinator(unittest.TestCase):
                 self.assertFalse(preview.is_symlink())
                 camera=json.loads((session/"monitor/status/camera.json").read_text())
                 self.assertEqual(camera["archive_format"],"PNG")
+                self.assertEqual(camera["preview_sequence"],camera["latest_sequence"])
                 self.assertTrue(camera["latest_image"].endswith(".png"))
                 self.assertTrue(preview.read_bytes().startswith(b"\xff\xd8"))
                 self.assertTrue((session/"images"/camera["latest_image"]).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
                 self.assertEqual(inspect(session)["problems"],[])
             finally:
                 self.cleanup(proc)
+
+    def test_png_refuses_symlink_preview_override_before_capture(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,_=self.config(root)
+            proc=self.launch(root,config,3,extra_args=("--preview-mode","symlink"))
+            proc.wait(timeout=10)
+            self.assertEqual(proc.returncode,2)
+            self.assertFalse((root/"captures").exists())
 
 
 if __name__ == "__main__":

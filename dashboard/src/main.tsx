@@ -108,7 +108,7 @@ function App() {
   const [clock, setClock] = useState(Date.now());
   const [flashes, setFlashes] = useState<number[]>([0,0,0,0]);
   const prior = useRef<{ session: string; counts: number[] } | null>(null);
-  const preview = usePreview(c?.session_id, c?.latest_sequence);
+  const preview = usePreview(c?.session_id, c?.preview_sequence ?? c?.latest_sequence);
   useEffect(() => { const t = setInterval(() => setClock(Date.now()), 100); return () => clearInterval(t); }, []);
   useEffect(() => {
     if (!g?.press_counts) return;
