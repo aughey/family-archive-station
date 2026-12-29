@@ -40,15 +40,17 @@ Keep site configuration under `local/` instead if it contains private notes. The
 
 New captures archive full-resolution **PNG** files directly from the camera's 8-bit RGB pixels. There is no JPEG intermediate. This supersedes the original EPD's JPEG default. `camera.format` is `png` by default; legacy `jpeg` remains available for deliberate compatibility use. Existing JPEG captures are preserved and the inspector reads both formats, including mixed sessions.
 
-`camera.png_compress_level` defaults to `1` to favor encoding speed. Levels 0–9 change size/CPU cost, not the saved RGB pixels. PNG is lossless for these captured RGB frames. The dashboard uses a separately encoded JPEG viewing preview, at most 1600 pixels wide by default; it does not determine archival quality. PNG previews use a regular atomic preview file compatible with exFAT, regardless of the legacy JPEG symlink setting. Configure `monitor.preview_max_width` and `monitor.preview_jpeg_quality` for viewing only.
+The sample uses the native Rust PNG encoder (`camera.png_encoder: "rust"`, `png_preset: "fast"`), two bounded writer workers and 1 fps selection. Both native presets preserve every RGB byte; `fastest` trades larger files for less encoding work. The optional Pillow backend uses `png_compress_level` (0-9) and `png_strategy` (`default`, `rle`, `huffman`), which change size/CPU cost without changing pixels. Those Pillow settings do not affect the native encoder.
 
-PNG requires substantially more storage and encoding work than JPEG. Benchmark the actual scene/drive, watch dropped-frame and missed-cadence counters, and choose a sustainable capture rate. It does not recover detail absent from the camera's RGB output. [Pillow PNG compression settings](https://pillow.readthedocs.io/en/stable/handbook/image-file-formats.html#png) document the speed/size control.
+The dashboard uses a separate JPEG preview, bounded to 1280 pixels by default with bilinear resizing. A dedicated latest-only preview queue can skip outdated thumbnails without dropping archival images. Preview errors remain visible and do not stop original-image writes. Configure `monitor.preview_max_width`, `preview_resample` and `preview_jpeg_quality` for viewing only.
 
-The PNG default is **0.2 fps: one image every five seconds**, chosen conservatively for the tested Pi 4. The tested scene could not sustain 1 fps PNG encoding. `--fps` overrides the rate; use higher rates only after measuring encoder throughput and drop counts on the target hardware. Compression level 0 also preserves every pixel but makes substantially larger files and did not sustain 1 fps in testing.
+On the commissioned Pi 4, the optimized native pipeline saved 100/100 full-resolution PNGs at 1.25 fps without queue drops. Two fps exceeded throughput. The sample's 1 fps leaves some headroom; benchmark the actual scene and storage before increasing it. `camera.controls.FrameRate: 3` limits continuous sensor streaming independently of selected still cadence, reducing camera overhead. Adjust it if requesting a higher still rate. See [performance measurements and format choices](docs/performance.md).
+
+PNG preserves the camera's processed 8-bit RGB output. DNG can retain raw sensor data for later development and is a possible future archival-master format; it is not implemented here. TIFF without compression would be about 37 MB per frame and exceeds the measured drive throughput at 1 fps. Existing originals are never converted or rewritten.
 
 Audio and camera capture run by default; GPIO is disabled. Use `--no-gpio` to force audio/camera-only operation with an older configuration. This mode needs no GPIO device, chip mapping, GPIO binary or event log; the dashboard hides the buttons panel. When buttons are wired later, set `gpio.enabled` to `true` (or pass `--gpio`) and configure the chip/offsets before starting. `--simulate-gpio` explicitly enables simulated buttons; `--simulate` alone preserves the configured GPIO enablement.
 
-For an audio/camera-only installation, `cargo build --release --locked -p audio-capture` builds the only required Rust binary. The camera collector uses Python/Picamera2. Install `gpiod` and build `gpio-capture` only when adding physical buttons.
+For an audio/camera-only installation, `cargo build --release --locked -p audio-capture -p png-encode` builds the required Rust binaries. The camera collector uses Python/Picamera2 and the native PNG helper. Install `gpiod` and build `gpio-capture` only when adding physical buttons.
 
 1. Set the system UTC clock plausibly (`date -u`); an offline Pi may need its clock set manually.
 2. Verify the SSD is mounted (`findmnt /mnt/archive`, `df -h /mnt/archive`). The launcher checks free space, permissions, no-replace rename and the selected preview publication mode on that filesystem. It cannot distinguish an intentionally selected SD card from a forgotten SSD mount.
@@ -57,7 +59,7 @@ For an audio/camera-only installation, `cargo build --release --locked -p audio-
 5. Lens focus is manual. Use `camera.controls` for supported Picamera2 controls, e.g. `{"AeEnable": false, "ExposureTime": 10000, "AnalogueGain": 1.0, "AwbEnable": false, "ColourGains": [1.5,1.5]}`. Effective acquisition metadata is recorded. Start a calibration session, adjust focus/lighting and test the microphone before opening a box. Test physical buttons too if GPIO is enabled.
 
 ```sh
-sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json --fps 2
+sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json
 ```
 
 Open <http://127.0.0.1:8080> on the Pi. Over SSH use `ssh -L 8080:127.0.0.1:8080 user@pi` and that same local URL. The ordinary Python static server defaults to localhost, serves `monitor/`, and intentionally follows the latest-image symlink. No write endpoints exist. Camera and audio status identify simulated sources plainly.
@@ -106,7 +108,7 @@ The launcher owns ongoing free-space checks. Direct collector runs are useful fo
 
 ## Evidence and recovery
 
-For exFAT drives, choose `--preview-mode copy`, or set `"preview_mode": "copy"` inside the configuration's `monitor` object. The default `symlink` mode requires symlink support; an incompatible drive is rejected **before recording starts** with an actionable message. Do not format a drive just to work around this error.
+For exFAT drives, choose `--preview-mode copy`, or set `"preview_mode": "copy"` inside the configuration's `monitor` object. Legacy JPEG `symlink` mode requires symlink support; an incompatible drive is rejected **before recording starts** with an actionable message. Do not format a drive just to work around this error.
 
 Copy mode publishes a complete regular `monitor/latest.jpg` through a unique temporary file and atomic replacement, after the original image and sidecar are finalized. PNG archives get a separately encoded JPEG derivative; legacy JPEG archives copy the finalized JPEG in this mode. It retains one extra preview and performs an additional preview write per image. Original images and WAVs keep the same immutable publication contract. Startup verifies no-overwrite rename and reading an old open preview across replacement on the selected filesystem; unsupported publication behavior still aborts. This checks live visibility, not power-loss durability. Symlink mode remains available for legacy JPEG archives on supporting Linux filesystems.
 

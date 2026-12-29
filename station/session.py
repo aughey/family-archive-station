@@ -62,7 +62,7 @@ def validate(c):
     if cam.get("png_encoder", "pillow") not in ("pillow","rust") or cam.get("png_preset", "fast") not in ("fast","fastest"):
         raise ValueError("invalid PNG encoder or preset")
     monitor = c.get("monitor", {})
-    if not 1 <= monitor.get("preview_jpeg_quality", 85) <= 100 or not 1 <= monitor.get("preview_max_width", 1600) <= 8192:
+    if not 1 <= monitor.get("preview_jpeg_quality", 85) <= 100 or not 1 <= monitor.get("preview_max_width", 1280) <= 8192:
         raise ValueError("invalid monitor preview quality or width")
     if monitor.get("preview_resample", "bilinear") not in ("bilinear", "box", "lanczos"):
         raise ValueError("invalid monitor.preview_resample")

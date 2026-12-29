@@ -239,7 +239,7 @@ class CameraIntegration(unittest.TestCase):
 
     def session(self, root, delay=0, fps=10, count_size=(320,240)):
         c = json.loads((ROOT/"config.example.json").read_text())
-        c["camera"].update(format="jpeg",writer_workers=1,width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
+        c["camera"].update(format="jpeg",png_encoder="pillow",writer_workers=1,width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
         for sub in ("audio", "images", "gpio", "monitor/status"):
             (root/sub).mkdir(parents=True)
         write_json(root/"session.json", {"session_id": "test", "started_at": now()})

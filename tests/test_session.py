@@ -17,7 +17,7 @@ from station.inspect import inspect
 from station.session import create_session
 
 ROOT = Path(__file__).resolve().parent.parent
-READY = sys.platform == "linux" and (ROOT/"target/release/audio-capture").exists() and (ROOT/"dashboard/dist/index.html").exists()
+READY = sys.platform == "linux" and all((ROOT/"target/release"/name).exists() for name in ("audio-capture","png-encode")) and (ROOT/"dashboard/dist/index.html").exists()
 
 
 @unittest.skipUnless(READY, "requires Linux release collectors and built monitor")
@@ -148,6 +148,7 @@ class Coordinator(unittest.TestCase):
             shutil.copytree(ROOT/"dashboard/dist",isolated/"dashboard/dist")
             (isolated/"target/release").mkdir(parents=True)
             shutil.copy2(ROOT/"target/release/audio-capture",isolated/"target/release/audio-capture")
+            shutil.copy2(ROOT/"target/release/png-encode",isolated/"target/release/png-encode")
             proc=self.launch(root,config,3,repo=isolated)
             try:
                 session,s=self.wait_session(root,proc)
@@ -223,6 +224,7 @@ class Coordinator(unittest.TestCase):
             shutil.copytree(ROOT/"dashboard/dist",isolated/"dashboard/dist")
             (isolated/"target/release").mkdir(parents=True)
             shutil.copy2(ROOT/"target/release/audio-capture",isolated/"target/release/audio-capture")
+            shutil.copy2(ROOT/"target/release/png-encode",isolated/"target/release/png-encode")
             proc=self.launch(root,config,60,extra_args=("--no-gpio",),repo=isolated)
             unrelated=subprocess.Popen([sys.executable,"-m","http.server","0","--bind","127.0.0.1","--directory",str(root)],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             try:
