@@ -106,7 +106,7 @@ def run(session: Path, simulate=False, duration=None, max_frames=None):
                                    height=c["height"], camera="simulation" if simulate else "IMX477",
                                    jpeg_quality=c["jpeg_quality"], metadata=effective)
                     write_json(dest.with_suffix(".json"), sidecar, config["durable"], immutable=True)
-                    latest(session / "monitor", name, config["durable"])
+                    latest(session / "monitor", name, config["durable"], config.get("monitor", {}).get("preview_mode", "symlink"))
                     with lock:
                         metrics["frames_finalized"] += 1
                         metrics["bytes_finalized"] += dest.stat().st_size

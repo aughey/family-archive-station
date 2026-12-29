@@ -181,6 +181,26 @@ class Coordinator(unittest.TestCase):
             finally:
                 self.cleanup(proc)
 
+    def test_copy_preview_mode_has_valid_images_and_clean_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            config,c=self.config(root)
+            c["monitor"]={"preview_mode":"copy"}
+            c["gpio"]["enabled"]=False
+            config.write_text(json.dumps(c))
+            proc=self.launch(root,config,3)
+            try:
+                session,_=self.wait_session(root,proc)
+                proc.wait(timeout=20)
+                self.assertEqual(proc.returncode,0)
+                preview=session/"monitor/latest.jpg"
+                self.assertFalse(preview.is_symlink())
+                camera=json.loads((session/"monitor/status/camera.json").read_text())
+                self.assertEqual(preview.read_bytes(),(session/"images"/camera["latest_image"]).read_bytes())
+                self.assertEqual(inspect(session)["problems"],[])
+            finally:
+                self.cleanup(proc)
+
 
 if __name__ == "__main__":
     unittest.main()

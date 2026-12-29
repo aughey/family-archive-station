@@ -87,6 +87,36 @@ class Files(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(broken)
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux publication contract")
+    def test_copy_preview_never_exposes_partial_data(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            capabilities(root, "copy")
+            (root/"monitor").mkdir()
+            (root/"images").mkdir()
+            first=b"first"*20000
+            second=b"second"*20000
+            (root/"images/000001.jpg").write_bytes(first)
+            (root/"images/000002.jpg").write_bytes(second)
+            latest(root/"monitor","000001.jpg",mode="copy")
+            errors=[]
+            def writer():
+                try:
+                    for i in range(100):
+                        latest(root/"monitor",f"{i%2+1:06}.jpg",mode="copy")
+                except Exception as error:
+                    errors.append(error)
+            with (root/"monitor/latest.jpg").open("rb") as held:
+                thread=threading.Thread(target=writer)
+                thread.start()
+                while thread.is_alive():
+                    self.assertIn((root/"monitor/latest.jpg").read_bytes(),(first,second))
+                thread.join()
+                self.assertEqual(held.read(),first)
+            self.assertEqual(errors,[])
+            self.assertFalse((root/"monitor/latest.jpg").is_symlink())
+            self.assertEqual((root/"images/000001.jpg").read_bytes(),first)
+
 
 @unittest.skipUnless(sys.platform == "linux", "Linux session contract")
 class CameraIntegration(unittest.TestCase):

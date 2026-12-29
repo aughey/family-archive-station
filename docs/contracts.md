@@ -1,5 +1,7 @@
 # On-disk contracts (schema version 1)
 
+`monitor.preview_mode` selects `symlink` (default) or `copy`. In copy mode, `monitor/latest.jpg` is a complete regular JPEG copied from the latest finalized immutable archive image, published by temporary-file-plus-replace after its sidecar. The same URL works in the dashboard. This supports exFAT on Linux when startup publication checks pass; it adds one preview copy and does not change original numbered evidence. `--preview-mode` overrides configuration. Symlink mode still refuses a filesystem that cannot create symlinks. Neither mode claims unsynced writes survive power loss.
+
 Session status includes `enabled_collectors`, an array of active stream IDs (`audio`, `camera`, optionally `gpio`). GPIO is disabled by default through `gpio.enabled: false` and can be overridden with `--gpio` / `--no-gpio`. Disabled GPIO has no process, log, events directory or status file; it is not a stalled recorder. The dashboard uses this array to omit the button panel and GPIO polling/warnings. Older sessions without the field retain their original three-stream display behavior. Simulation metadata lists only enabled collectors.
 
 Session layout follows the EPD. `config.json` is an immutable copy of selected settings. `session.json` contains session/box IDs, start/end times, chosen configuration, simulation selection, software information, notes and final process exits/outcome. Original evidence never lives inside `monitor/`; the sole intentional link reaches the newest finalized image.

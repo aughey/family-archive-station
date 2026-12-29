@@ -4,6 +4,7 @@ import ctypes
 import datetime as dt
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import time
@@ -58,9 +59,18 @@ def write_json(dest: Path, value, durable=False, immutable=False):
         sync_dir(dest.parent, durable)
 
 
-def latest(monitor: Path, filename: str, durable=False):
+def latest(monitor: Path, filename: str, durable=False, mode="symlink"):
     temp = monitor / f".latest.{uuid.uuid4().hex}.part"
-    temp.symlink_to(f"../images/{filename}")
+    if mode == "symlink":
+        temp.symlink_to(f"../images/{filename}")
+    elif mode == "copy":
+        with (monitor.parent/"images"/filename).open("rb") as source, temp.open("xb") as output:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            if durable:
+                os.fsync(output.fileno())
+    else:
+        raise ValueError("preview mode must be symlink or copy")
     os.replace(temp, monitor / "latest.jpg")
     sync_dir(monitor, durable)
 

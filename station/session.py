@@ -46,6 +46,8 @@ def audio_environment(c, config_path, base_environment=None):
 
 
 def validate(c):
+    if c.get("monitor", {}).get("preview_mode", "symlink") not in ("symlink", "copy"):
+        raise ValueError("monitor.preview_mode must be symlink or copy")
     if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
         raise ValueError("invalid status interval or storage thresholds")
     a, cam = c["audio"], c["camera"]
@@ -62,9 +64,11 @@ def validate(c):
             raise ValueError("invalid writer delay")
 
 
-def capabilities(root: Path):
+def capabilities(root: Path, preview_mode="symlink"):
     if os.name != "posix":
-        raise RuntimeError("session launcher requires Linux/POSIX symlinks; run on the Pi")
+        raise RuntimeError("session launcher requires Linux/POSIX file publication; run on the Pi")
+    if preview_mode not in ("symlink", "copy"):
+        raise ValueError("preview mode must be symlink or copy")
     probe = root / f".archive-probe-{uuid.uuid4().hex}"
     probe.mkdir()
     try:
@@ -79,11 +83,20 @@ def capabilities(root: Path):
         else:
             raise RuntimeError("filesystem permits evidence overwrite")
         link = probe / "link"
-        link.symlink_to("b")
+        if preview_mode == "symlink":
+            try:
+                link.symlink_to("b")
+            except OSError as exc:
+                raise RuntimeError("archive filesystem cannot create preview symlinks; use --preview-mode copy for exFAT, or choose a filesystem with symlink support; recording has not started") from exc
+        else:
+            shutil.copyfile(b, link)
         held = link.open("rb")
         try:
             replacement = probe / "replacement"
-            replacement.symlink_to("a")
+            if preview_mode == "symlink":
+                replacement.symlink_to("a")
+            else:
+                shutil.copyfile(a, replacement)
             os.replace(replacement, link)
             if held.read() != b"first" or link.read_bytes() != b"second":
                 raise RuntimeError("filesystem does not satisfy publication contract")
@@ -101,7 +114,7 @@ def create_session(root: Path, box: str, c, notes=""):
     validate(c)
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    capabilities(root)
+    capabilities(root, c.get("monitor", {}).get("preview_mode", "symlink"))
     if shutil.disk_usage(root).free <= c["min_free_bytes"]:
         raise RuntimeError("free space below critical threshold")
     boxdir = root / box
@@ -133,13 +146,16 @@ def create_session(root: Path, box: str, c, notes=""):
     return session, metadata
 
 
-def serve_smoke(session, port, host="127.0.0.1"):
+def serve_smoke(session, port, host="127.0.0.1", preview_mode="symlink"):
     import urllib.request
     # Check the ordinary static server follows the one intentional archive symlink.
     probe = session / ".http-probe"
     probe.write_bytes(b"archive-static-symlink-ok")
     exposed = session / "monitor/.http-probe"
-    exposed.symlink_to("../.http-probe")
+    if preview_mode == "symlink":
+        exposed.symlink_to("../.http-probe")
+    else:
+        shutil.copyfile(probe, exposed)
     try:
         for _ in range(30):
             try:
@@ -169,6 +185,7 @@ def main():
     p.add_argument("--duration", type=float)
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--bind", help="monitor IPv4 bind address; 0.0.0.0 enables LAN access (overrides config monitor.bind)")
+    p.add_argument("--preview-mode", choices=("symlink", "copy"), help="copy supports filesystems such as exFAT; overrides monitor.preview_mode")
     p.add_argument("--notes", default="")
     args = p.parse_args()
     c = json.loads(args.config.read_text())
@@ -180,6 +197,8 @@ def main():
     except ipaddress.AddressValueError:
         p.error("monitor bind must be an IPv4 address, such as 127.0.0.1 or 0.0.0.0")
     c.setdefault("monitor", {})["bind"] = bind
+    if args.preview_mode is not None:
+        c["monitor"]["preview_mode"] = args.preview_mode
     if args.fps is not None:
         c["camera"]["fps"] = args.fps
     simulated = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
@@ -201,7 +220,10 @@ def main():
         p.error("set gpio.chip after checking gpioinfo, or use --no-gpio (or --simulate-gpio for testing)")
     with socket.socket() as sock:
         sock.bind((bind, args.port))
-    session, meta = create_session(args.root, args.box, c, args.notes)
+    try:
+        session, meta = create_session(args.root, args.box, c, args.notes)
+    except (OSError, RuntimeError, ValueError) as error:
+        p.error(f"cannot start acquisition: {error}")
     status = Status(session, "session", c)
     status.data.update(box_id=args.box, session_id=session.name, started_at=meta["started_at"],
                        min_free_bytes=c["min_free_bytes"], warn_free_bytes=c["warn_free_bytes"], simulation=c["simulation"], enabled_collectors=enabled_collectors)
@@ -254,7 +276,8 @@ def main():
         logs.append(log)
         processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", bind, "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
         status.data["process_ids"] = {name: proc.pid for name, proc in processes.items()}
-        serve_smoke(session, args.port, "127.0.0.1" if bind == "0.0.0.0" else bind)
+        serve_smoke(session, args.port, "127.0.0.1" if bind == "0.0.0.0" else bind,
+                    c.get("monitor", {}).get("preview_mode", "symlink"))
         status.data["state"] = "recording"
         while not stop:
             if time.monotonic() - last_health_check >= c["status_interval_ms"] / 1000:
