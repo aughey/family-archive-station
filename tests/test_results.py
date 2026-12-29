@@ -54,8 +54,10 @@ class ResultsTests(unittest.TestCase):
             (root/'.http-probe').write_bytes(b'ready')
             if os.name != 'nt':
                 (root/'monitor/.http-probe').symlink_to('../.http-probe')
+                (root/'monitor/latest.jpg').symlink_to('../documents/document-000001/pages/page-000001/previews/000001.jpg')
             else:
                 (root/'monitor/.http-probe').write_bytes(b'ready')
+                (root/'monitor/latest.jpg').write_bytes(b'preview')
             ui = root/'ui'
             ui.mkdir()
             (ui/'index.html').write_text('viewer')
@@ -73,6 +75,8 @@ class ResultsTests(unittest.TestCase):
                     self.assertEqual(json.load(response)['state'], 'stopped')
                 with urlopen(base+'.http-probe') as response:
                     self.assertEqual(response.read(), b'ready')
+                with urlopen(base+'latest.jpg') as response:
+                    self.assertEqual(response.read(), b'preview')
                 with urlopen(base) as response:
                     self.assertEqual(response.read(), b'viewer')
                 for path in ('archive/files/documents/%2e%2e/config.json',

@@ -31,7 +31,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return str(self.session/'monitor/.http-probe')
             if route.startswith('/status/') or route == '/latest.jpg':
                 target = (self.session/'monitor'/route.lstrip('/')).resolve()
-                if target.is_relative_to(self.session/'monitor'):
+                boundary = self.session if route == '/latest.jpg' else self.session/'monitor'
+                if target.is_relative_to(boundary):
                     return str(target)
                 return str(self.session/'monitor'/'.unavailable-status')
         return super().translate_path(path)
