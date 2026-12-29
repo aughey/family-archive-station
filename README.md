@@ -1,6 +1,6 @@
 # Family Archive acquisition station
 
-Independent continuous audio and full-resolution camera recording for Raspberry Pi 4/5, with optional four-button GPIO capture. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
+Independent continuous audio and full-resolution camera recording for Raspberry Pi 4/5, with USB numeric-keypad button capture. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
 
 ## Setup on 64-bit Raspberry Pi OS
 
@@ -38,31 +38,91 @@ Keep site configuration under `local/` instead if it contains private notes. The
 
 ## Configure and start
 
+The default workflow organizes capture by **document and page**. One capture process owns the camera, keyboard and microphone; background workers encode images and write narration. GPIO remains disabled.
+
+| Numeric keypad | Action |
+| --- | --- |
+| **0** | Close the previous document and start a new document at page 1, with a new narration WAV. |
+| **1** | Capture the current page in landscape, then open the next page and its narration WAV. |
+| **2** | Capture the current page in portrait (90 degrees clockwise), then open the next page and its narration WAV. |
+| Other configured keys | Log annotation press/release events. Enter is an annotation in document mode. |
+
+The microphone stays open across page changes. Audio is split at the key-event timestamp rather than restarting the device, so samples are neither intentionally dropped nor duplicated. Narration is retained for the next page even if that page is never photographed. Audio before the first 0 is preserved under `unassigned/audio/`. Press 0 before the first page capture; a page-capture key without an active document is logged and reported as rejected. Holding a key does not repeat its action.
+
+The camera continuously buffers unencoded full-resolution **4056 by 3040** frames in RAM while publishing a smaller live preview. A page-capture press selects up to the **five nearest preceding frames and five first following frames** within half a second each side: **ten images maximum per page**. Lower frame rates produce fewer images. Background workers save the chosen full-resolution PNGs, smaller JPEG derivatives and JSON metadata. Portrait originals use a lossless pixel transpose; configure `documents.portrait_rotation_degrees` as 90 or 270 to choose direction. Frame writing does not run on the acquisition or input thread.
+
+After reconnecting and mounting the SSD, start it yourself:
+
+```sh
+cd ~/family-archive-station
+findmnt /media/jha/A033 &&
+sh start-session.sh --root /media/jha/A033/archive --box DOCUMENTS --config local/pi.json --triggered
+```
+
+Open <http://picam.local:8080>, wait for history readiness, press **0** and narrate page 1. Press **1** or **2** to capture that page. The viewer immediately identifies the next page being narrated while the previous page saves. Press **0** whenever a new document begins. Press Ctrl+C in the launcher to stop and drain pending image/audio writes.
+
+```text
+session-.../
+  documents/
+    document-000001/
+      document.json
+      pages/
+        page-000001/
+          page.json
+          capture.json
+          audio/000001.wav, 000001.json
+          images/000123.png, 000123.json, ...
+          previews/000123.jpg, 000123.json, ...
+        page-000002/...
+  keyboard/events.jsonl
+  captures/triggers.jsonl, 000001.json, ...
+  unassigned/audio/...
+```
+
+Every asset carries document/page identity and timestamps. Capture manifests connect selected frames to their input event and orientation; a page without images still retains its page metadata and WAV. Overlapping page windows share raw buffered pixels but get independently oriented files in their own folders. The native CPAL microphone input is loaded into the capture process from `target/release/libarchive_audio.so`; `cargo build --release --locked -p audio-capture` builds it. The standalone audio executable is retained for compatibility and tests but is not launched by the document workflow.
+
+`camera.pre_trigger_seconds` and `post_trigger_seconds` default to 0.5; `max_frames_per_side` is at most 5. `burst_buffer_bytes` defaults to 512 MiB for retained unencoded pixels, excluding camera/encoder memory. The target is 8 fps; actual full-resolution buffering and encoding throughput still need hardware measurement. If requests outrun available RAM/writing, incomplete captures are reported explicitly. Initial history warm-up and interrupted post-trigger windows are also reported. Camera, input and audio routing use `CLOCK_BOOTTIME`; audio packet timestamps approximate first-sample time from callback arrival minus block duration. Bluetooth/microphone transport latency is not calibrated. `audio.boundary_holdback_seconds` (default 1) gives input events time to reach the audio writer before samples commit to page files.
+
+Use `--continuous` for older fixed-cadence saving without document/page controls. Use `--preview-only` for a live-view test without saved document images. All three modes are mutually exclusive. The normal workflow uses the keyboard; its input adapter and event broadcasts can later be extended for GPIO.
+
 New captures archive full-resolution **PNG** files directly from the camera's 8-bit RGB pixels. There is no JPEG intermediate. This supersedes the original EPD's JPEG default. `camera.format` is `png` by default; legacy `jpeg` remains available for deliberate compatibility use. Existing JPEG captures are preserved and the inspector reads both formats, including mixed sessions.
 
 The sample uses the native Rust PNG encoder (`camera.png_encoder: "rust"`, `png_preset: "fast"`), two bounded writer workers and 1 fps selection. Both native presets preserve every RGB byte; `fastest` trades larger files for less encoding work. The optional Pillow backend uses `png_compress_level` (0-9) and `png_strategy` (`default`, `rle`, `huffman`), which change size/CPU cost without changing pixels. Those Pillow settings do not affect the native encoder.
 
-The dashboard uses a separate JPEG preview, bounded to 1280 pixels by default with bilinear resizing. A dedicated latest-only preview queue can skip outdated thumbnails without dropping archival images. Preview errors remain visible and do not stop original-image writes. Configure `monitor.preview_max_width`, `preview_resample` and `preview_jpeg_quality` for viewing only.
+The live MJPEG preview comes directly from a small camera stream before PNG encoding. Preview JPEGs replace one latest-only frame in `/dev/shm` (RAM), without per-frame preview writes to the SSD. The read-only monitor serves `/live.mjpg` alongside dashboard and status files. Slow preview processing skips old previews instead of building a queue. Set `monitor.live_preview: true`, `preview_fps: 8` and `preview_width: 960`. Camera `fps` controls archival saving independently; the Pi profile uses 0.75 archival fps for headroom. The requested preview rate depends on camera, CPU and network throughput. One final JPEG is retained in completed archival sessions for offline viewing.
+
+For live viewing without saving document images, while still recording narration and keypad events:
+
+```sh
+cd ~/family-archive-station
+sh start-session.sh --root /tmp/archive-preview --box PREVIEW --config local/pi.json --preview-only --preview-fps 8
+```
+
+Open <http://picam.local:8080>. Stop with Ctrl+C in the launching terminal. The main camera stream stays at the configured full resolution (4056 by 3040 on this Pi); only the live viewing derivative is smaller. No SSD is needed. Audio, keypad events and session logs go under `/tmp/archive-preview`; the Pi's `/tmp` is volatile and these test recordings disappear on reboot. Use a persistent root to keep them. This mode saves **no document originals**, including when keypad buttons are pressed; keypad buttons remain timestamped event markers. Select `--triggered` with the mounted SSD archive root to save full-resolution Enter windows, or `--continuous` to save at a fixed cadence. Completed sessions viewed with an ordinary static server use their saved final preview.
 
 On the commissioned Pi 4, the optimized native pipeline saved 100/100 full-resolution PNGs at 1.25 fps without queue drops. Two fps exceeded throughput. The sample's 1 fps leaves some headroom; benchmark the actual scene and storage before increasing it. `camera.controls.FrameRate: 3` limits continuous sensor streaming independently of selected still cadence, reducing camera overhead. Adjust it if requesting a higher still rate. See [performance measurements and format choices](docs/performance.md).
 
 PNG preserves the camera's processed 8-bit RGB output. DNG can retain raw sensor data for later development and is a possible future archival-master format; it is not implemented here. TIFF without compression would be about 37 MB per frame and exceeds the measured drive throughput at 1 fps. Existing originals are never converted or rewritten.
 
-Audio and camera capture run by default; GPIO is disabled. Use `--no-gpio` to force audio/camera-only operation with an older configuration. This mode needs no GPIO device, chip mapping, GPIO binary or event log; the dashboard hides the buttons panel. When buttons are wired later, set `gpio.enabled` to `true` (or pass `--gpio`) and configure the chip/offsets before starting. `--simulate-gpio` explicitly enables simulated buttons; `--simulate` alone preserves the configured GPIO enablement.
+Audio, document/page capture and USB keyboard annotation run by default. **Use the numeric keypad 1–9, 0 and keypad Enter** (11 independent buttons). Num Lock does not change the mapping; top-row digits and the main Enter key are ignored. GPIO stays disabled and keyboard capture does not use a GPIO device, library or binary. Use `--no-keyboard` for audio/camera-only operation.
+
+The collector reads Linux `/dev/input` events directly, so no console login, focused window or terminal input is needed. SSH and background launches work with the same input-device permissions. It exclusively grabs the selected keyboard during acquisition, preventing presses from reaching the login prompt or desktop; stopping capture releases it. The account must have read access to the device (the commissioned Pi account already belongs to `input`). If permissions need changing on another installation, add the capture account to `input` and start a fresh login/service process.
+
+`keyboard.device` selects a stable `/dev/input/by-id/*-event-kbd` path. With a null device the collector requires exactly one such keyboard. List devices with `ls -l /dev/input/by-id/*-event-kbd`. The commissioned Pi profile selects its Dell keyboard explicitly. `--keyboard-device PATH` overrides the selection and enables capture. `--simulate-keyboard` enables simulated buttons; `--simulate` simulates all enabled collectors. Capture logs press and release transitions with UTC timestamps, physical key code and label in `keyboard/events.jsonl`; status lives in `monitor/status/keyboard.json`. Button IDs 1–9 correspond to keypad 1–9, ID 10 to keypad 0, and ID 11 to keypad Enter. Auto-repeat does not add presses. Disconnects and kernel input overflows fail the keyboard collector visibly while other collectors continue; reconnect and start a fresh session. Held keys at startup are recorded as initial states, without invented presses.
 
 ### Focus calibration
 
-The dashboard's **Focus calibration** panel shows variance of the signed four-neighbour Laplacian on a centered 512 × 512 native-resolution grayscale crop (smaller for smaller images). The green box marks the measured area. The score is calculated from the original RGB frame before JPEG compression or preview resizing. It updates with completed previews at the configured capture cadence; frame number, reading age and delayed/unavailable status remain visible.
+The dashboard's **Focus calibration** panel shows variance of the signed four-neighbour Laplacian on a centered 512 × 512 native-resolution grayscale crop (smaller for smaller images). The green box marks the measured area. In archival mode, the score comes from a native RGB crop before JPEG compression; preview-only mode also measures the full-resolution camera stream. It updates independently of archival saving; frame number, reading age and delayed/unavailable status remain visible.
 
-Place a stationary, high-contrast printed pattern inside the box at the same height as the documents. Keep lighting and exposure/gain fixed, turn the lens focus ring slowly, and look for the highest score. Allow each reading to catch up after moving the ring. **Peak** holds the highest reading seen in this browser since opening the page or pressing **Reset peak**; it resets for a new session. Reset it after changing the target, lighting or exposure. This is a relative sharpness aid, not a universal pass/fail threshold; noise, motion and contrast affect the number. The [Laplacian is a second spatial derivative](https://docs.opencv.org/5.0/tutorials/imgproc/imgtrans/laplace_operator/laplace_operator.html); this implementation uses NumPy and does not require OpenCV. It runs in the preview worker and does not alter archival pixels.
+Place a stationary, high-contrast printed pattern inside the box at the same height as the documents. Keep lighting and exposure/gain fixed, turn the lens focus ring slowly, and look for the highest score. Allow each reading to catch up after moving the ring. **Peak** holds the highest reading seen in this browser since opening the page or pressing **Reset peak**; it resets for a new session. Reset it after changing the target, lighting or exposure. This is a relative sharpness aid, not a universal pass/fail threshold; noise, motion and contrast affect the number. The [Laplacian is a second spatial derivative](https://docs.opencv.org/5.0/tutorials/imgproc/imgtrans/laplace_operator/laplace_operator.html); this implementation uses NumPy and does not require OpenCV. It does not alter archival pixels.
 
-For an audio/camera-only installation, `cargo build --release --locked -p audio-capture -p png-encode` builds the required Rust binaries. The camera collector uses Python/Picamera2 and the native PNG helper. Install `gpiod` and build `gpio-capture` only when adding physical buttons.
+For an audio/camera-only installation, `cargo build --release --locked -p audio-capture -p png-encode` builds the required Rust binaries. The camera collector uses Python/Picamera2 and the native PNG helper. Keyboard capture uses Python’s standard library and needs no additional packages.
 
 1. Set the system UTC clock plausibly (`date -u`); an offline Pi may need its clock set manually.
 2. Verify the SSD is mounted (`findmnt /mnt/archive`, `df -h /mnt/archive`). The launcher checks free space, permissions, no-replace rename and the selected preview publication mode on that filesystem. It cannot distinguish an intentionally selected SD card from a forgotten SSD mount.
 3. Check `rpicam-hello --list-cameras`, `arecord -l` and `arecord -L`. Set `audio.device` to an exact CPAL/ALSA device name, or use the default input. The recorder explicitly requests mono and the configured rate, accepts i16/u16/f32 device samples, and archives signed 16-bit PCM. Unsupported rates fail clearly; configure 48000 explicitly if needed.
-4. **Optional GPIO only:** run `gpiodetect` and `gpioinfo -c gpiochip0` (adjust chip). Find the chip and line offsets for your pins. Set `gpio.chip` explicitly; the sample deliberately leaves it null. Pi 5 chip numbering differs from Pi 4. Offsets `[17,27,22,23]` correspond to BCM pins on a suitable Pi 4 chip, not physical header numbers. Connect each normally-open button between its input and ground, using 3.3 V logic only. Software enables pull-ups. Generic button IDs follow the configured offset array order.
-5. Lens focus is manual. Use `camera.controls` for supported Picamera2 controls, e.g. `{"AeEnable": false, "ExposureTime": 10000, "AnalogueGain": 1.0, "AwbEnable": false, "ColourGains": [1.5,1.5]}`. Effective acquisition metadata is recorded. Start a calibration session, adjust focus/lighting and test the microphone before opening a box. Test physical buttons too if GPIO is enabled.
+4. Verify `ls -l /dev/input/by-id/*-event-kbd` and select the keyboard as described above. Test keypad presses in a short capture and check the dashboard counts.
+5. Lens focus is manual. Use `camera.controls` for supported Picamera2 controls, e.g. `{"AeEnable": false, "ExposureTime": 10000, "AnalogueGain": 1.0, "AwbEnable": false, "ColourGains": [1.5,1.5]}`. Effective acquisition metadata is recorded. Start a calibration session, adjust focus/lighting and test the microphone before opening a box. Test the keypad buttons too.
 
 ```sh
 sh start-session.sh --root /mnt/archive --box BOX-001 --config config.local.json
@@ -80,7 +140,7 @@ Then open `http://<pi-network-name>:8080` (on the commissioned Pi, <http://picam
 
 To persist LAN binding, set `"monitor": {"bind": "0.0.0.0"}` in the selected configuration file. `--bind` overrides that setting. The sample configuration remains localhost-only. LAN mode makes the read-only monitor, including its live document preview, available to computers that can reach the Pi; it adds no authentication or capture controls.
 
-Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes GPIO events and updates session outcome. The monitor server exits afterward. A failed collector does not stop the others; its status/error and process exit are reported. A clean shutdown with capture errors produces `complete_with_errors` and exit code 1; it does not claim a gap-free success. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
+Ctrl+C in the launcher stops its own children, drains camera/audio queues, finalizes the partial WAV, flushes button events and updates session outcome. The monitor server exits afterward. A fatal camera, microphone or keyboard failure stops the unified document capture process and finalizes outstanding work; component status identifies the failure. Preview publication errors and reported incomplete bursts remain visible without automatically ending the session. A clean shutdown with capture errors produces `complete_with_errors` and exit code 1; it does not claim a gap-free success. Critical free space stops all capture gracefully; queues may require additional headroom while draining. No existing captures are deleted. A stuck hardware operation may delay shutdown; inspect session-local logs rather than killing a writer unnecessarily.
 
 To stop the station from another terminal, including leftover collectors from this checkout:
 
@@ -93,7 +153,7 @@ The stop command signals the launcher first so it can drain writes, then handles
 
 Immediate restart on the same monitor port is supported on Linux even while old HTTP connections remain in `TIME_WAIT`. If a server is still listening, startup exits before allocating a session with an actionable `already in use` message. Stop the existing station with `sh stop-session.sh`, or select another monitor port with `--port 8081`. Startup never stops another server automatically.
 
-Each start allocates a new sortable session under the box. Collector restarts are intended to use a new session. Audio/image numbering also skips existing evidence and numbered crash remnants. GPIO refuses an existing log rather than appending to a partial trailing line. Never run two instances of the same collector in one session.
+Each start allocates a new sortable session under the box. Collector restarts are intended to use a new session. Audio/image numbering also skips existing evidence and numbered crash remnants. Button capture refuses an existing log rather than appending to a partial trailing line. Never run two instances of the same collector in one session.
 
 ## Hardware-free operation
 
@@ -102,17 +162,9 @@ sh start-session.sh --root /tmp/archive-demo --box TEST --simulate --duration 13
 python3 -m station.inspect /tmp/archive-demo/TEST/session-YYYYMMDDTHHMMSSZ
 ```
 
-Simulation generates silent PCM, synthetic full-resolution documents and independent button transitions. It exercises the same writers, metadata, queues and dashboard. Use `--simulate-audio` or `--simulate-gpio` for mixed hardware testing. The default minimum free space is 10 decimal GB and warning threshold 20 GB; lower these explicitly in a test configuration if needed. `--duration` is in seconds. The session metadata records simulation selection.
+Simulation generates silent PCM, synthetic full-resolution documents and independent button transitions. It exercises the same writers, metadata, queues and dashboard. Use `--simulate-audio` or `--simulate-keyboard` for mixed hardware testing. The default minimum free space is 10 decimal GB and warning threshold 20 GB; lower these explicitly in a test configuration if needed. `--duration` is in seconds. The session metadata records simulation selection.
 
-Independent collector commands (after creating a session via the launcher):
-
-```sh
-target/release/audio-capture --session "$SESSION" --simulate --duration 130
-python3 -m station.camera --session "$SESSION" --simulate --max-frames 100
-target/release/gpio-capture --session "$SESSION" --simulate --duration 10
-```
-
-The launcher owns ongoing free-space checks. Direct collector runs are useful for bounded tests but do not independently enforce the storage threshold.
+The unified launcher above owns microphone, keyboard and camera together in document mode. For camera-only throughput measurements, `python3 -m station.benchmark` creates a dedicated continuous-image session with document/audio/input capture disabled.
 
 ## Evidence and recovery
 
@@ -143,9 +195,9 @@ Copy mode publishes a complete regular `monitor/latest.jpg` through a unique tem
 
 See [the EPD](archive-acquisition-epd.md) and [file contracts](docs/contracts.md). Numbered WAV/PNG/JPEG publication uses Linux `renameat2(RENAME_NOREPLACE)` from a unique same-directory temporary. Sidecars publish after binaries; only a binary with its finalized sidecar is complete. Status and the preview use atomic replacement. No unlink-then-relink preview window exists. Windows supports Rust writer simulation, with hard-link no-clobber publication; the full session launcher and concurrent replacement tests target Linux.
 
-Set `durable: true` to fsync finalized files and containing directories, plus each flushed GPIO event. The default closes/flushes files for atomic visibility but does not guarantee survival of sudden power loss. Even durable mode does not make a binary and sidecar one transaction. In-progress audio, queued frames and buffered hardware samples can be lost on power failure.
+Set `durable: true` to fsync finalized files and containing directories, plus each flushed button event. The default closes/flushes files for atomic visibility but does not guarantee survival of sudden power loss. Even durable mode does not make a binary and sidecar one transaction. In-progress audio, queued frames and buffered hardware samples can be lost on power failure.
 
-`python3 -m station.inspect "$SESSION"` checks WAV sample counts/durations, PNG/JPEG format/decode/dimensions, orphan binaries/sidecars, preserved temporaries and GPIO sequences/trailing partial lines. It reports findings without modifying anything, including `image_formats` and `average_image_bytes`. Its finalized-image interval rate is calculated from published sidecars; the separate observed acquisition rate and drop/missed-cadence counters come from recorder status. Image decoding is CPU intensive: run inspection after capture when benchmarking. Recover crash remnants separately into new files; never reinterpret `.part` as automatically finalized evidence. The launcher preserves interrupted sessions and creates a fresh one on restart.
+`python3 -m station.inspect "$SESSION"` checks WAV sample counts/durations, PNG/JPEG format/decode/dimensions, orphan binaries/sidecars, preserved temporaries and button event sequences/trailing partial lines. It reports findings without modifying anything, including `image_formats` and `average_image_bytes`. Its finalized-image interval rate is calculated from published sidecars; the separate observed acquisition rate and drop/missed-cadence counters come from recorder status. Image decoding is CPU intensive: run inspection after capture when benchmarking. Recover crash remnants separately into new files; never reinterpret `.part` as automatically finalized evidence. The launcher preserves interrupted sessions and creates a fresh one on restart.
 
 After clean stop, back up the **entire session** (including symlinks) to a separate local disk:
 

@@ -27,7 +27,7 @@ For a user-local adapter, select its named ALSA input and store its runtime path
 }
 ```
 
-These fields extend the existing audio settings; keep sample rate, queue size and segment duration. Relative paths resolve from the selected configuration file's directory, and `~` is supported. The launcher validates the paths and sets `ALSA_CONFIG_PATH` / `ALSA_PLUGIN_DIR` for the audio collector only. No separate shell `source` command is required. These settings select an already installed/configured adapter; they do not pair or power on the microphone. The commissioned Pi's `config.local.json` and `local/pi.json` select its `archive` adapter explicitly.
+These fields extend the existing audio settings; keep sample rate, queue size and segment duration. Relative paths resolve from the selected configuration file's directory, and `~` is supported. The launcher validates the paths and sets `ALSA_CONFIG_PATH` / `ALSA_PLUGIN_DIR` for the unified capture process when integrated audio is enabled, or for the standalone audio collector in legacy mode. No separate shell `source` command is required. These settings select an already installed/configured adapter; they do not pair or power on the microphone. The commissioned Pi's `config.local.json` and `local/pi.json` select its `archive` adapter explicitly.
 
 If `audio.device` is null, the recorder uses the system default, which may be playback-only on a Pi. Errors now identify the selected device and capture-format query. A failed recorder remains marked error in the dashboard instead of becoming a stale-only label after its final heartbeat.
 

@@ -81,6 +81,11 @@ class Files(unittest.TestCase):
 
     def test_invalid_config(self):
         c = json.loads((ROOT/"config.example.json").read_text())
+        c["documents"]["enabled"]=False
+        c["integrated_audio"]=False
+        c["monitor"]["live_preview"]=False
+        c["camera"]["capture_mode"]="continuous"
+        c["keyboard"]["enabled"]=False
         validate(c)
         for field, value in (("fps", 0), ("queue_frames", 0), ("jpeg_quality", 101)):
             broken = copy.deepcopy(c)
@@ -244,6 +249,11 @@ class CameraIntegration(unittest.TestCase):
 
     def session(self, root, delay=0, fps=10, count_size=(320,240)):
         c = json.loads((ROOT/"config.example.json").read_text())
+        c["documents"]["enabled"]=False
+        c["integrated_audio"]=False
+        c["monitor"]["live_preview"]=False
+        c["camera"]["capture_mode"]="continuous"
+        c["keyboard"]["enabled"]=False
         c["camera"].update(format="jpeg",png_encoder="pillow",writer_workers=1,width=count_size[0], height=count_size[1], fps=fps, writer_delay_ms=delay, queue_frames=1)
         for sub in ("audio", "images", "gpio", "monitor/status"):
             (root/sub).mkdir(parents=True)

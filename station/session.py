@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import time
+import tempfile
 import uuid
 
 from .common import Status, latest, now, publish_new, write_json
@@ -27,8 +28,12 @@ def gpio_enabled(c):
     return c.get("gpio", {}).get("enabled", False)
 
 
+def keyboard_enabled(c):
+    return c.get("keyboard", {}).get("enabled", False)
+
+
 def audio_environment(c, config_path, base_environment=None):
-    """Apply explicit ALSA adapter paths only to the audio child process."""
+    """Prepare explicit ALSA adapter paths for the process owning microphone input."""
     env = dict(os.environ if base_environment is None else base_environment)
     for field, variable, directory in (("alsa_config_path", "ALSA_CONFIG_PATH", False),
                                        ("alsa_plugin_dir", "ALSA_PLUGIN_DIR", True)):
@@ -47,11 +52,34 @@ def audio_environment(c, config_path, base_environment=None):
 
 
 def validate(c):
+    if keyboard_enabled(c):
+        from .keyboard import validate as validate_keyboard
+        validate_keyboard(c["keyboard"])
+        if gpio_enabled(c):
+            raise ValueError("select keyboard or GPIO capture, not both")
     if c.get("monitor", {}).get("preview_mode", "symlink") not in ("symlink", "copy"):
         raise ValueError("monitor.preview_mode must be symlink or copy")
     if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
         raise ValueError("invalid status interval or storage thresholds")
     a, cam = c["audio"], c["camera"]
+    structured = c.get("documents", {}).get("enabled", False)
+    cam["document_workflow"] = structured
+    if structured:
+        if not c.get("integrated_audio") or cam.get("capture_mode") != "triggered":
+            raise ValueError("document workflow requires integrated audio and triggered capture")
+        if c["documents"].get("portrait_rotation_degrees", 90) not in (90, 270):
+            raise ValueError("portrait_rotation_degrees must be 90 or 270")
+        if cam.get("format", "png") != "png":
+            raise ValueError("document originals must use lossless PNG")
+    import math
+    holdback = a.get("boundary_holdback_seconds", 1.0)
+    if type(holdback) not in (int, float) or not math.isfinite(holdback) or not .1 <= holdback <= 5:
+        raise ValueError("audio.boundary_holdback_seconds must be between 0.1 and 5")
+    from .burst import validate as validate_burst
+    validate_burst(cam, c.get("keyboard", {}), c.get("monitor", {}))
+    monitor = c.get("monitor", {})
+    if not 1 <= monitor.get("preview_fps", 8) <= 15 or not 320 <= monitor.get("preview_width", 960) <= 1280:
+        raise ValueError("preview_fps must be 1-15 and preview_width 320-1280")
     if str(cam.get("format", "png")).lower() not in ("png", "jpeg"):
         raise ValueError("camera.format must be png or jpeg")
     if not isinstance(cam.get("png_compress_level", 1), int) or not 0 <= cam.get("png_compress_level", 1) <= 9:
@@ -148,9 +176,11 @@ def create_session(root: Path, box: str, c, notes=""):
             continue
     else:
         raise RuntimeError("unable to allocate session")
-    subdirs = ["audio", "images", "monitor/status", "logs"]
+    subdirs = (["documents"] if c.get("documents", {}).get("enabled", False) else ["audio", "images"]) + ["monitor/status", "logs"]
     if gpio_enabled(c):
         subdirs.append("gpio")
+    if keyboard_enabled(c):
+        subdirs.append("keyboard")
     for sub in subdirs:
         (session / sub).mkdir(parents=True)
     shutil.copytree(REPO / "dashboard/dist", session / "monitor", dirs_exist_ok=True)
@@ -215,9 +245,17 @@ def main():
     p.add_argument("--box", required=True)
     p.add_argument("--config", type=Path, default=REPO / "config.example.json")
     p.add_argument("--fps", type=float)
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--preview-only", action="store_true", help="live camera view without archival images; audio/keypad still record")
+    modes.add_argument("--triggered", action="store_true", help="keypad Enter saves pre/post-trigger frame windows")
+    modes.add_argument("--continuous", action="store_true", help="save images continuously at camera.fps")
+    p.add_argument("--preview-fps", type=float, help="live preview cadence (1-15)")
     p.add_argument("--simulate", action="store_true")
     p.add_argument("--simulate-audio", action="store_true")
     p.add_argument("--simulate-gpio", action="store_true")
+    p.add_argument("--keyboard", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("--keyboard-device", help="stable /dev/input/by-id/*-event-kbd path; enables keyboard capture")
+    p.add_argument("--simulate-keyboard", action="store_true")
     p.add_argument("--gpio", action=argparse.BooleanOptionalAction, default=None,
                    help="enable/disable button recording; defaults to config gpio.enabled (false)")
     p.add_argument("--duration", type=float)
@@ -227,9 +265,31 @@ def main():
     p.add_argument("--notes", default="")
     args = p.parse_args()
     c = json.loads(args.config.read_text())
+    if args.triggered:
+        c["camera"].update(capture_mode="triggered", preview_only=False)
+        c.setdefault("monitor", {})["live_preview"] = True
+    elif args.continuous:
+        c["camera"].update(capture_mode="continuous", preview_only=False)
+        c.setdefault("documents", {})["enabled"] = False
+    if args.preview_only:
+        c.setdefault("documents", {})["enabled"] = False
+        c["camera"]["capture_mode"] = "continuous"
+        c["camera"]["preview_only"] = True
+        c.setdefault("monitor", {})["live_preview"] = True
+    if args.preview_fps is not None:
+        c.setdefault("monitor", {})["preview_fps"] = args.preview_fps
+    if c["camera"].get("preview_only"):
+        # Preview sessions can live in /tmp without an SSD or archive-sized reserve.
+        c["min_free_bytes"], c["warn_free_bytes"] = 100_000_000, 500_000_000
     g = c.setdefault("gpio", {})
     g["enabled"] = args.gpio if args.gpio is not None else (args.simulate_gpio or g.get("enabled", False))
-    enabled_collectors = ["audio", "camera"] + (["gpio"] if gpio_enabled(c) else [])
+    k = c.setdefault("keyboard", {})
+    k["enabled"] = args.keyboard if args.keyboard is not None else (bool(args.keyboard_device) or args.simulate_keyboard or k.get("enabled", False))
+    if args.keyboard_device:
+        k["device"] = args.keyboard_device
+    if keyboard_enabled(c):
+        g["enabled"] = False
+    enabled_collectors = ["audio", "camera"] + (["gpio"] if gpio_enabled(c) else []) + (["keyboard"] if keyboard_enabled(c) else [])
     try:
         bind = str(ipaddress.IPv4Address(args.bind or c.get("monitor", {}).get("bind", "127.0.0.1")))
     except ipaddress.AddressValueError:
@@ -241,7 +301,7 @@ def main():
         c["monitor"]["preview_mode"] = args.preview_mode
     if args.fps is not None:
         c["camera"]["fps"] = args.fps
-    simulated = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
+    simulated = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio, keyboard=args.simulate or args.simulate_keyboard)
     c["simulation"] = {name: simulated[name] for name in enabled_collectors}
     try:
         audio_env = None if c["simulation"]["audio"] else audio_environment(c, args.config)
@@ -250,8 +310,20 @@ def main():
     if args.duration is not None and args.duration <= 0:
         p.error("duration must be positive")
     # Validate prerequisites before allocating a session.
-    binaries = ["audio-capture"] + (["gpio-capture"] if gpio_enabled(c) else [])
-    if str(c["camera"].get("format","png")).lower()=="png" and c["camera"].get("png_encoder","pillow")=="rust":
+    if keyboard_enabled(c) and not c["simulation"]["keyboard"]:
+        from .keyboard import KeyboardDevice, validate as validate_keyboard
+        try:
+            validate_keyboard(k)
+            device = KeyboardDevice(k)
+            device.close()
+        except (OSError, RuntimeError, ValueError) as error:
+            p.error(f"cannot capture keyboard: {error}; ensure this account has input-device permission")
+    binaries = ([] if c.get("integrated_audio") else ["audio-capture"]) + (["gpio-capture"] if gpio_enabled(c) else [])
+    if c.get("integrated_audio") and not c["simulation"]["audio"]:
+        from .audio import library_path
+        if not library_path().is_file():
+            p.error("build the in-process audio library: cargo build --release --locked -p audio-capture")
+    if not c["camera"].get("preview_only") and str(c["camera"].get("format","png")).lower()=="png" and c["camera"].get("png_encoder","pillow")=="rust":
         binaries.append("png-encode")
     for name in binaries:
         if not (REPO / "target/release" / name).is_file():
@@ -264,6 +336,14 @@ def main():
         check_monitor_address(bind, args.port)
     except RuntimeError as error:
         p.error(str(error))
+    ram_preview = None
+    if c.get("monitor", {}).get("live_preview", False):
+        try:
+            validate(c)
+            ram_preview = tempfile.TemporaryDirectory(prefix="archive-preview-", dir="/dev/shm")
+            c["monitor"]["live_preview_directory"] = ram_preview.name
+        except (ValueError, OSError) as error:
+            p.error(f"cannot allocate live preview in RAM: {error}")
     try:
         session, meta = create_session(args.root, args.box, c, args.notes)
     except (OSError, RuntimeError, ValueError) as error:
@@ -300,10 +380,9 @@ def main():
     display_host = socket.gethostname() if bind == "0.0.0.0" else bind
     print(f"SESSION={session}\nDashboard: http://{display_host}:{args.port} (bound to {bind})\nCtrl+C stops owned collectors and drains writes.", flush=True)
     try:
-        commands = {
-            "audio": [str(REPO / "target/release/audio-capture")],
-            "camera": [sys.executable, "-m", "station.camera"],
-        }
+        commands = {"camera": [sys.executable, "-m", "station.camera"]}
+        if not c.get("integrated_audio"):
+            commands["audio"] = [str(REPO / "target/release/audio-capture")]
         if gpio_enabled(c):
             commands["gpio"] = [str(REPO / "target/release/gpio-capture")]
         for name, command in commands.items():
@@ -315,11 +394,16 @@ def main():
             # Separate process sessions prevent terminal Ctrl+C from interrupting
             # child writers; the launcher sends one explicit graceful signal.
             processes[name] = subprocess.Popen(command, cwd=REPO, stdout=log, stderr=log,
-                                               env=audio_env if name == "audio" else None, start_new_session=True)
+                                               env=audio_env if name == "audio" or (name == "camera" and c.get("integrated_audio")) else None, start_new_session=True)
         log = (session / "logs/http.log").open("ab", buffering=0)
         logs.append(log)
-        processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", bind, "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
+        processes["http"] = subprocess.Popen([sys.executable, "-m", "station.monitor", "--port", str(args.port), "--bind", bind, "--session", str(session)], stdout=log, stderr=log, start_new_session=True)
         status.data["process_ids"] = {name: proc.pid for name, proc in processes.items()}
+        if c.get("integrated_audio"):
+            status.data["process_ids"]["audio"] = processes["camera"].pid
+        if keyboard_enabled(c):
+            # Logical streams share the same acquisition process.
+            status.data["process_ids"]["keyboard"] = processes["camera"].pid
         serve_smoke(session, args.port, "127.0.0.1" if bind == "0.0.0.0" else bind,
                     c.get("monitor", {}).get("preview_mode", "symlink"))
         status.data["state"] = "recording"
@@ -374,6 +458,10 @@ def main():
             processes["http"].terminate()
             processes["http"].wait()
         exits = {name: proc.returncode for name, proc in processes.items()}
+        if c.get("integrated_audio") and "camera" in exits:
+            exits["audio"] = exits["camera"]
+        if keyboard_enabled(c) and "camera" in exits:
+            exits["keyboard"] = exits["camera"]
         if any(code != 0 for name, code in exits.items() if name != "http"):
             failure = failure or RuntimeError("collector failed; inspect logs and status")
         check_capture_errors()

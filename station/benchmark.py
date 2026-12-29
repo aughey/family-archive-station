@@ -21,8 +21,13 @@ def main():
     if args.frames < 2:
         p.error("at least two frames required")
     c = json.loads(args.config.read_text())
-    c["camera"]["fps"] = args.fps
-    c["simulation"] = dict(audio=None, camera=args.simulate, gpio=None)
+    c["integrated_audio"] = False
+    c.setdefault("documents", {})["enabled"] = False
+    c["camera"].update(fps=args.fps, capture_mode="continuous", preview_only=False)
+    c.setdefault("keyboard", {})["enabled"] = False
+    c.setdefault("gpio", {})["enabled"] = False
+    c.setdefault("monitor", {})["live_preview"] = False
+    c["simulation"] = dict(audio=None, camera=args.simulate, gpio=None, keyboard=None)
     session, metadata = create_session(args.root, "CAMERA-BENCH", c, "Camera-only benchmark; no audio or GPIO acquisition")
     print(f"SESSION={session}", flush=True)
     command = [sys.executable, "-m", "station.camera", "--session", str(session), "--max-frames", str(args.frames)]

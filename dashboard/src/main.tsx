@@ -39,7 +39,7 @@ function useStatus<K extends Name>(name: K, enabled = true): Snapshot<Streams[K]
   return snapshot;
 }
 
-function usePreview(session: string | undefined, sequence: number | null | undefined) {
+function usePreview(session: string | undefined, sequence: number | null | undefined, live = false) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const current = useRef<string | null>(null);
@@ -50,6 +50,11 @@ function usePreview(session: string | undefined, sequence: number | null | undef
     let timer: ReturnType<typeof setTimeout>;
     let controller: AbortController | null = null;
     let shown = '';
+    if (live && session) {
+      setUrl(`live.mjpg?session=${encodeURIComponent(session)}`);
+      setFailed(false);
+      return () => { active = false; };
+    }
     async function poll() {
       const key = wanted.current;
       if (key === shown) { timer = setTimeout(poll, interval); return; }
@@ -77,7 +82,7 @@ function usePreview(session: string | undefined, sequence: number | null | undef
     }
     void poll();
     return () => { active = false; clearTimeout(timer); controller?.abort(); if (current.current) URL.revokeObjectURL(current.current); };
-  }, []);
+  }, [live, session]);
   return { url, failed };
 }
 
@@ -106,12 +111,15 @@ function App() {
   const session = useStatus('session');
   const [view, setView] = useState(location.hash === '#results' ? 'results' : 'live');
   const gpioEnabled = session.value ? (session.value.enabled_collectors?.includes('gpio') ?? true) : false;
+  const keyboardEnabled = session.value?.enabled_collectors?.includes('keyboard') ?? false;
+  const keyboard = useStatus('keyboard', keyboardEnabled);
   const audio = useStatus('audio'), camera = useStatus('camera'), gpio = useStatus('gpio', gpioEnabled);
-  const a = audio.value, c = camera.value, g = gpio.value, s = session.value;
+  const a = audio.value, c = camera.value, g = keyboardEnabled ? keyboard.value : gpio.value, s = session.value;
   const [clock, setClock] = useState(Date.now());
   const [flashes, setFlashes] = useState<number[]>([0,0,0,0]);
   const prior = useRef<{ session: string; counts: number[] } | null>(null);
-  const preview = usePreview(c?.session_id, c?.preview_sequence ?? c?.latest_sequence);
+  const live = !!c?.live_preview && c.state !== 'stopped' && c.state !== 'error';
+  const preview = usePreview(c?.session_id, c?.preview_sequence ?? c?.latest_sequence, live);
   const [focusPeak, setFocusPeak] = useState<{ session: string; score: number } | null>(null);
   useEffect(() => {
     if (c?.focus_score == null) return;
@@ -128,9 +136,9 @@ function App() {
     if (last?.session === g.session_id) setFlashes(old => counts.map((v, i) => v > (last.counts[i] ?? 0) ? Date.now() + 800 : old[i]));
     prior.current = { session: g.session_id, counts: [...counts] };
   }, [g]);
-  const snapshots = { audio, camera, gpio, session };
+  const snapshots = { audio, camera, gpio, keyboard, session };
   const warnings = Object.entries(snapshots).flatMap(([name, snapshot]) => {
-    if (name === 'gpio' && !gpioEnabled) return [];
+    if (name === 'gpio' && !gpioEnabled || name === 'keyboard' && !keyboardEnabled) return [];
     const state = health(snapshot, clock);
     const v = snapshot.value;
     const messages = ['unavailable','stale','error','stopped'].includes(state) ? [`${name}: ${state}${v?.last_error ? ` — ${v.last_error.message}` : ''}`] : [];
@@ -146,11 +154,12 @@ function App() {
     <nav className="view-tabs" aria-label="Session views"><button type="button" aria-pressed={view === 'live'} onClick={() => { setView('live'); location.hash = 'live'; }}>Live capture</button><button type="button" aria-pressed={view === 'results'} onClick={() => { setView('results'); location.hash = 'results'; }}>Session results</button></nav>
     {view === 'results' ? <Results/> : <>
     {warnings.length > 0 && <div className="warnings" role="alert">{warnings.join(' · ')}</div>}
-    <div className="layout"><section className="document"><div className="panel-heading"><h2>Document camera</h2><Badge label={health(camera, clock)} /></div><div className="preview">{preview.url ? <div className="preview-stage"><img src={preview.url} alt="Latest complete overhead camera capture"/>{c?.focus_roi && c.width && c.height && <svg className="focus-overlay" viewBox={`0 0 ${c.width} ${c.height}`} aria-label="Central focus measurement area"><rect {...c.focus_roi} vectorEffect="non-scaling-stroke"/></svg>}</div> : <div className="waiting">Waiting for the first complete image<span>Acquisition runs independently of this display.</span></div>}</div><div className="preview-caption"><span>FRAME {num(c?.preview_sequence ?? c?.latest_sequence)} · JPEG VIEW · ARCHIVE {c?.width ?? '—'} × {c?.height ?? '—'}</span><span>{c?.last_acquisition_time ?? 'No image timestamp'}{preview.failed ? ' · Preview unavailable; retaining last image' : ''}</span></div></section>
-    <aside><section className="focus-panel"><div className="panel-heading"><h2>Focus calibration</h2><span className="quiet">HIGHER IS SHARPER</span></div><div className={`focus-reading${focusDelayed || camera.failed ? ' delayed' : ''}`} aria-live="polite" aria-atomic="true"><strong>{num(c?.focus_score)}</strong><span>Laplacian variance</span></div><div className="focus-reference"><span>Peak {num(focusPeak?.session === c?.session_id ? focusPeak?.score : null)}</span><button type="button" onClick={() => setFocusPeak(c?.focus_score == null ? null : { session: c.session_id, score: c.focus_score })}>Reset peak</button></div><p className="footnote">Place a high-contrast target inside the marked center box. Turn the focus ring slowly and aim for the highest reading. Keep the target, lighting and exposure fixed.</p><p className="footnote">{c?.focus_roi ? `${c.focus_roi.width} × ${c.focus_roi.height} original pixels` : 'Waiting for focus measurement'}{c?.focus_sequence != null ? ` · Frame ${num(c.focus_sequence)}` : ''}{focusAge !== null ? ` · ${num(focusAge)} s ago` : ''}{focusDelayed ? ' · Reading delayed' : ''}{camera.failed ? ' · Status unavailable' : ''}{c?.simulated ? ' · SIMULATED' : ''}</p></section>
-    <section><div className="panel-heading"><h2>Image archive</h2><span className="quiet">{c?.archive_format ? `${c.archive_format}${c.lossless ? ' · LOSSLESS' : ''}` : '—'}</span></div><div className="metrics"><Metric label="Observed / set FPS" value={`${num(c?.observed_fps)} / ${num(c?.configured_fps)}`}/><Metric label="Acquired / saved" value={`${num(c?.frames_acquired)} / ${num(c?.frames_finalized)}`}/><Metric label="Dropped / missed cadence" value={`${num(c?.frames_dropped)} / ${num(c?.cadence_missed)}`}/><Metric label="Images saved" value={gb(c?.bytes_finalized)}/></div></section>
-    <section><div className="panel-heading"><h2>Narration audio</h2><Badge label={health(audio, clock)}/></div><p className="device">{a?.device ?? 'Waiting for audio device'}</p><div className="level" aria-label="Audio peak level"><div style={{width: `${a?.peak_dbfs == null ? 0 : Math.max(0, Math.min(100, (a.peak_dbfs+60)/60*100))}%`}}/></div><div className="level-caption"><span>{a?.simulated ? 'SIMULATED' : `${num(a?.sample_rate_hz)} Hz · mono PCM`}</span><span>{a?.peak_dbfs == null ? 'No level' : `${num(a.peak_dbfs)} dBFS`}</span></div><div className="metrics"><Metric label="Audio elapsed" value={a?.elapsed_seconds === undefined ? '—' : duration(a.elapsed_seconds)}/><Metric label="WAV segments" value={num(a?.segments_finalized)}/><Metric label="Lost samples" value={num(a?.lost_samples)}/><Metric label="Queue overflows" value={num(a?.overflows)}/></div></section>
-    {gpioEnabled && <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(gpio, clock)}/></div><div className="buttons">{[0,1,2,3].map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{i+1}</b><span>{g?.buttons?.[i] === undefined ? 'UNKNOWN' : g.buttons[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>}
+    <div className="layout"><section className="document"><div className="panel-heading"><h2>Document camera</h2><Badge label={health(camera, clock)} /></div><div className="preview">{preview.url ? <div className="preview-stage"><img src={preview.url} alt="Latest complete overhead camera capture"/>{c?.focus_roi && c.width && c.height && <svg className="focus-overlay" viewBox={`0 0 ${c.width} ${c.height}`} aria-label="Central focus measurement area"><rect {...c.focus_roi} vectorEffect="non-scaling-stroke"/></svg>}</div> : <div className="waiting">Waiting for the first complete image<span>Acquisition runs independently of this display.</span></div>}</div><div className="preview-caption"><span>FRAME {num(c?.preview_sequence ?? c?.latest_sequence)} · {live ? 'LIVE VIEW' : 'JPEG VIEW'} · {c?.preview_only ? 'PREVIEW ONLY' : 'ARCHIVE'} {c?.width ?? '—'} × {c?.height ?? '—'}</span><span>{c?.preview_timestamp ? `${num(Math.max(0, (clock-Date.parse(c.preview_timestamp))/1000))} s since preview capture` : c?.last_acquisition_time ?? 'No image timestamp'}{preview.failed ? ' · Preview unavailable; retaining last image' : ''}</span></div></section>
+    <aside><section className="focus-panel"><div className="panel-heading"><h2>Focus calibration</h2><span className="quiet">HIGHER IS SHARPER</span></div><div className={`focus-reading${focusDelayed || camera.failed ? ' delayed' : ''}`} aria-live="polite" aria-atomic="true"><strong>{num(c?.focus_score)}</strong><span>Laplacian variance</span></div><div className="focus-reference"><span>Peak {num(focusPeak?.session === c?.session_id ? focusPeak?.score : null)}</span><button type="button" onClick={() => setFocusPeak(c?.focus_score == null ? null : { session: c.session_id, score: c.focus_score })}>Reset peak</button></div><p className="footnote">Place a high-contrast target inside the marked center box. Turn the focus ring slowly and aim for the highest reading. Keep the target, lighting and exposure fixed.</p><p className="footnote">{c?.focus_roi ? `${c.focus_roi.width} × ${c.focus_roi.height} ${c.focus_pixel_source === 'preview' ? 'preview area' : 'original pixels'}` : 'Waiting for focus measurement'}{c?.focus_sequence != null ? ` · Frame ${num(c.focus_sequence)}` : ''}{focusAge !== null ? ` · ${num(focusAge)} s ago` : ''}{focusDelayed ? ' · Reading delayed' : ''}{camera.failed ? ' · Status unavailable' : ''}{c?.simulated ? ' · SIMULATED' : ''}</p></section>
+    {c?.capture_mode === 'triggered' && <section><div className="panel-heading"><h2>{c.document_workflow ? 'Document / page capture' : 'Enter capture'}</h2><span className="quiet">{c.state === 'stopped' ? 'STOPPED' : c.document_workflow && !c.current_document ? 'PRESS 0 TO START' : !c.armed ? 'BUFFERING HISTORY' : c.captures_pending ? 'SAVING' : 'READY'}</span></div><p className="footnote">{c.document_workflow ? '0: new document · 1: capture landscape · 2: capture portrait. Each capture starts narration for the next page.' : 'Keypad Enter captures; other keys mark annotations.'} Save up to 5 frames before and 5 after the press, within ±0.5 s.</p><div className="metrics">{c.document_workflow && <><Metric label="Current document" value={c.current_document_number || '—'}/><Metric label="Narrating page" value={c.current_page_number || '—'}/></>}<Metric label="Complete / requested" value={`${num(c.captures_complete)} / ${num(c.captures_requested)}`}/><Metric label="Pending / incomplete" value={`${num(c.captures_pending)} / ${num(c.captures_incomplete)}`}/><Metric label="Selected / saved frames" value={`${num(c.frames_selected)} / ${num(c.frames_finalized)}`}/><Metric label="Buffered RAM" value={`${num((c.burst_buffer_bytes ?? 0)/1048576)} MB`}/></div></section>}
+    <section><div className="panel-heading"><h2>{c?.preview_only ? 'Preview only — no images saved' : 'Image archive'}</h2><span className="quiet">{c?.archive_format ? `${c.archive_format}${c.lossless ? ' · LOSSLESS' : ''}` : '—'}</span></div><div className="metrics"><Metric label="Observed / set FPS" value={`${num(c?.observed_fps)} / ${num(c?.configured_fps)}`}/><Metric label="Acquired / saved" value={`${num(c?.frames_acquired)} / ${num(c?.frames_finalized)}`}/><Metric label="Dropped / missed cadence" value={`${num(c?.frames_dropped)} / ${num(c?.cadence_missed)}`}/><Metric label="Images saved" value={gb(c?.bytes_finalized)}/></div></section>
+    <section><div className="panel-heading"><h2>Narration audio</h2><Badge label={health(audio, clock)}/></div><p className="device">{a?.device ?? 'Waiting for audio device'}{a?.document_id ? ` · ${a.document_id} / ${a.page_id}` : c?.document_workflow ? ' · Waiting for document; narration preserved as unassigned' : ''}</p><div className="level" aria-label="Audio peak level"><div style={{width: `${a?.peak_dbfs == null ? 0 : Math.max(0, Math.min(100, (a.peak_dbfs+60)/60*100))}%`}}/></div><div className="level-caption"><span>{a?.simulated ? 'SIMULATED' : `${num(a?.sample_rate_hz)} Hz · mono PCM`}</span><span>{a?.peak_dbfs == null ? 'No level' : `${num(a.peak_dbfs)} dBFS`}</span></div><div className="metrics"><Metric label="Audio elapsed" value={a?.elapsed_seconds === undefined ? '—' : duration(a.elapsed_seconds)}/><Metric label="WAV segments" value={num(a?.segments_finalized)}/><Metric label="Lost samples" value={num(a?.lost_samples)}/><Metric label="Queue overflows" value={num(a?.overflows)}/></div></section>
+    {(gpioEnabled || keyboardEnabled) && <section><div className="panel-heading"><h2>Operator buttons</h2><Badge label={health(keyboardEnabled ? keyboard : gpio, clock)}/></div><div className="buttons">{Array.from({length: g?.buttons?.length ?? (keyboardEnabled ? 11 : 4)}, (_, i) => i).map(i => <div key={i} className={`button ${g?.buttons?.[i] ? 'held' : ''} ${flashes[i] > clock ? 'flash' : ''}`}><b>{g?.labels?.[i] ?? i+1}</b><span>{g?.buttons?.[i] === undefined ? 'UNKNOWN' : g.buttons[i] ? 'PRESSED' : 'RELEASED'}</span><strong>{num(g?.press_counts?.[i])}</strong><small>presses</small></div>)}</div><p className="footnote">Raw events only · {num(g?.event_count)} transitions {g?.simulated ? '· SIMULATED' : ''}</p></section>}
     <section><div className="panel-heading"><h2>Local storage</h2><Badge label={health(session, clock)}/></div><div className="storage">{gb(s?.free_bytes)}<small>FREE</small></div><p className="footnote">Warning {gb(s?.warn_free_bytes)} · Stop {gb(s?.min_free_bytes)}</p></section></aside></div>
     </>}
     <footer><span>LOCAL ACQUISITION · ORIGINAL EVIDENCE · UTC TIMESTAMPS</span><span>Read-only monitor · Stop with Ctrl+C in the launcher</span></footer>

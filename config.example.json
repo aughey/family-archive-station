@@ -1,10 +1,13 @@
 {
+  "integrated_audio": true,
+  "documents": {"enabled": true, "portrait_rotation_degrees": 90},
   "status_interval_ms": 250,
   "durable": false,
-  "monitor": {"bind": "127.0.0.1", "preview_mode": "copy", "preview_max_width": 1280, "preview_jpeg_quality": 85, "preview_resample": "bilinear"},
+  "monitor": {"live_preview": true, "preview_fps": 8, "preview_width": 960, "bind": "127.0.0.1", "preview_mode": "copy", "preview_max_width": 1280, "preview_jpeg_quality": 85, "preview_resample": "bilinear"},
   "min_free_bytes": 10000000000,
   "warn_free_bytes": 20000000000,
-  "audio": {"device": null, "sample_rate_hz": 44100, "segment_seconds": 60.0, "queue_blocks": 512, "writer_delay_ms": 0},
-  "camera": {"format": "png", "png_encoder": "rust", "png_preset": "fast", "png_compress_level": 1, "png_strategy": "rle", "writer_workers": 2, "index": 0, "width": 4056, "height": 3040, "fps": 1, "jpeg_quality": 95, "queue_frames": 3, "controls": {"FrameRate": 3}, "writer_delay_ms": 0},
-  "gpio": {"enabled": false, "chip": null, "offsets": [17, 27, 22, 23], "debounce_ms": 20, "poll_ms": 2}
+  "audio": {"device": null, "sample_rate_hz": 44100, "segment_seconds": 60.0, "boundary_holdback_seconds": 1.0, "queue_blocks": 512, "writer_delay_ms": 0},
+  "camera": {"capture_mode": "triggered", "max_frames_per_side": 5, "pre_trigger_seconds": 0.5, "post_trigger_seconds": 0.5, "burst_buffer_bytes": 536870912, "format": "png", "png_encoder": "rust", "png_preset": "fast", "png_compress_level": 1, "png_strategy": "rle", "writer_workers": 2, "index": 0, "width": 4056, "height": 3040, "fps": 1, "jpeg_quality": 95, "queue_frames": 3, "controls": {"FrameRate": 3}, "writer_delay_ms": 0},
+  "gpio": {"enabled": false, "chip": null, "offsets": [17, 27, 22, 23], "debounce_ms": 20, "poll_ms": 2},
+  "keyboard": {"enabled": true, "device": null, "key_codes": [79, 80, 81, 75, 76, 77, 71, 72, 73, 82, 96], "labels": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Enter"]}
 }

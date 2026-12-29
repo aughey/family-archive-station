@@ -40,7 +40,7 @@ def role(process, repo, launcher_pids=()):
     if process.cwd == repo:
         if module in ("station.session","station.benchmark"):
             return "launcher"
-        if module == "station.camera":
+        if module in ("station.camera", "station.keyboard"):
             return "collector"
     executable=Path(args[0])
     if not executable.is_absolute():
@@ -49,6 +49,8 @@ def role(process, repo, launcher_pids=()):
         return "encoder"
     if executable.resolve() in (repo/"target/release/audio-capture",repo/"target/release/gpio-capture"):
         return "collector"
+    if module == "station.monitor" and process.cwd == repo and "--session" in args:
+        return "monitor"
     if module == "http.server" and "--directory" in args:
         if process.parent in launcher_pids:
             return "monitor"
