@@ -1,6 +1,7 @@
 from functools import partial
 from http.server import ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -50,7 +51,11 @@ class ResultsTests(unittest.TestCase):
             root = self.setup_session(folder)
             (root/'monitor/status').mkdir(parents=True)
             (root/'monitor/status/session.json').write_text('{"state":"stopped"}')
-            (root/'monitor/.http-probe').write_bytes(b'ready')
+            (root/'.http-probe').write_bytes(b'ready')
+            if os.name != 'nt':
+                (root/'monitor/.http-probe').symlink_to('../.http-probe')
+            else:
+                (root/'monitor/.http-probe').write_bytes(b'ready')
             ui = root/'ui'
             ui.mkdir()
             (ui/'index.html').write_text('viewer')

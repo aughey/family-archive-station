@@ -27,7 +27,9 @@ class Handler(SimpleHTTPRequestHandler):
                         and target.suffix.lower() in {'.json', '.png', '.jpg', '.jpeg', '.wav'}):
                     return str(target)
                 return str(self.session/'monitor'/'.unavailable-archive-file')
-            if route.startswith('/status/') or route in ('/latest.jpg', '/.http-probe'):
+            if route == '/.http-probe':
+                return str(self.session/'monitor/.http-probe')
+            if route.startswith('/status/') or route == '/latest.jpg':
                 target = (self.session/'monitor'/route.lstrip('/')).resolve()
                 if target.is_relative_to(self.session/'monitor'):
                     return str(target)
