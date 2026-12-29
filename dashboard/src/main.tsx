@@ -91,8 +91,10 @@ function health(snapshot: Snapshot<Common>, now: number) {
   const v = snapshot.value;
   if (!v) return 'unavailable';
   if (snapshot.failed) return 'unavailable';
+  if (v.state === 'error') return 'error';
+  if (v.state === 'stopped') return v.error_count > 0 ? 'error' : 'stopped';
   if (now - Date.parse(v.updated_at) > staleMs || Date.parse(v.updated_at) - now > staleMs) return 'stale';
-  if (v.state === 'error' || v.error_count > 0) return 'error';
+  if (v.error_count > 0) return 'error';
   return v.state;
 }
 function Badge({ label }: { label: string }) { return <span className={`badge ${label}`}>{label}</span>; }

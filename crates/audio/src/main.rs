@@ -57,7 +57,8 @@ fn stream(
             .context("no default microphone; attach an input device")?
     };
     let name = device.name()?;
-    let supported=device.supported_input_configs()?.find(|f| f.channels()==1 && f.min_sample_rate().0<=c.sample_rate_hz && f.max_sample_rate().0>=c.sample_rate_hz && matches!(f.sample_format(),cpal::SampleFormat::I16|cpal::SampleFormat::U16|cpal::SampleFormat::F32)).context("requested mono sample rate unsupported; explicitly configure a supported rate/device (try 48000 Hz)")?;
+    let formats = device.supported_input_configs().with_context(|| format!("cannot query capture formats for audio input '{name}'; check audio.device and its ALSA/PipeWire configuration (the system default may be playback-only)"))?;
+    let supported=formats.into_iter().find(|f| f.channels()==1 && f.min_sample_rate().0<=c.sample_rate_hz && f.max_sample_rate().0>=c.sample_rate_hz && matches!(f.sample_format(),cpal::SampleFormat::I16|cpal::SampleFormat::U16|cpal::SampleFormat::F32)).with_context(|| format!("audio input '{name}' does not support mono at {} Hz; explicitly configure a supported rate/device (try 48000 Hz)", c.sample_rate_hz))?;
     let format = supported.sample_format();
     let config = supported
         .with_sample_rate(cpal::SampleRate(c.sample_rate_hz))
@@ -334,6 +335,7 @@ fn main() -> Result<()> {
     s.data["channels"] = json!(1);
     s.data["bits_per_sample"] = json!(16);
     s.data["simulated"] = json!(args.simulate);
+    s.data["device"] = json!(c.audio.device.as_deref().unwrap_or("system default"));
     let result = (|| -> Result<()> {
         let (tx, rx) = bounded(c.audio.queue_blocks);
         let (etx, erx) = bounded(16);

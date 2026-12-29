@@ -14,12 +14,32 @@ import urllib.request
 
 from station.common import latest, now, publish_new, write_json
 from station.inspect import inspect
-from station.session import capabilities, validate
+from station.session import audio_environment, capabilities, validate
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class Files(unittest.TestCase):
+    def test_audio_environment_is_explicit_and_config_relative(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            (root/"audio.conf").write_text("pcm.archive { type pipewire }")
+            (root/"plugins").mkdir()
+            c={"audio":{"alsa_config_path":"audio.conf","alsa_plugin_dir":"plugins"}}
+            base={"UNCHANGED":"yes","ALSA_CONFIG_PATH":"old"}
+            env=audio_environment(c,root/"settings.json",base)
+            self.assertEqual(env["ALSA_CONFIG_PATH"],str(root/"audio.conf"))
+            self.assertEqual(env["ALSA_PLUGIN_DIR"],str(root/"plugins"))
+            self.assertEqual(env["UNCHANGED"],"yes")
+            self.assertEqual(base["ALSA_CONFIG_PATH"],"old")
+            self.assertEqual(c["audio"]["alsa_config_path"],str(root/"audio.conf"))
+
+    def test_missing_audio_environment_path_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            with self.assertRaisesRegex(ValueError,"alsa_config_path"):
+                audio_environment({"audio":{"alsa_config_path":"missing.conf"}},root/"config.json",{})
+
     def test_immutable_and_atomic(self):
         with tempfile.TemporaryDirectory() as td:
             dest = Path(td)/"file.json"

@@ -26,6 +26,25 @@ def gpio_enabled(c):
     return c.get("gpio", {}).get("enabled", False)
 
 
+def audio_environment(c, config_path, base_environment=None):
+    """Apply explicit ALSA adapter paths only to the audio child process."""
+    env = dict(os.environ if base_environment is None else base_environment)
+    for field, variable, directory in (("alsa_config_path", "ALSA_CONFIG_PATH", False),
+                                       ("alsa_plugin_dir", "ALSA_PLUGIN_DIR", True)):
+        selected = c["audio"].get(field)
+        if selected is None:
+            continue
+        path = Path(selected).expanduser()
+        if not path.is_absolute():
+            path = config_path.resolve().parent/path
+        path = path.resolve()
+        if not (path.is_dir() if directory else path.is_file()):
+            raise ValueError(f"audio.{field} does not point to an existing {'directory' if directory else 'file'}: {path}")
+        env[variable] = str(path)
+        c["audio"][field] = str(path)
+    return env
+
+
 def validate(c):
     if c["status_interval_ms"] < 50 or not 0 <= c["min_free_bytes"] <= c["warn_free_bytes"]:
         raise ValueError("invalid status interval or storage thresholds")
@@ -165,6 +184,10 @@ def main():
         c["camera"]["fps"] = args.fps
     simulated = dict(audio=args.simulate or args.simulate_audio, camera=args.simulate, gpio=args.simulate or args.simulate_gpio)
     c["simulation"] = {name: simulated[name] for name in enabled_collectors}
+    try:
+        audio_env = None if c["simulation"]["audio"] else audio_environment(c, args.config)
+    except ValueError as error:
+        p.error(str(error))
     if args.duration is not None and args.duration <= 0:
         p.error("duration must be positive")
     # Validate prerequisites before allocating a session.
@@ -225,7 +248,8 @@ def main():
             logs.append(log)
             # Separate process sessions prevent terminal Ctrl+C from interrupting
             # child writers; the launcher sends one explicit graceful signal.
-            processes[name] = subprocess.Popen(command, cwd=REPO, stdout=log, stderr=log, start_new_session=True)
+            processes[name] = subprocess.Popen(command, cwd=REPO, stdout=log, stderr=log,
+                                               env=audio_env if name == "audio" else None, start_new_session=True)
         log = (session / "logs/http.log").open("ab", buffering=0)
         logs.append(log)
         processes["http"] = subprocess.Popen([sys.executable, "-m", "http.server", str(args.port), "--bind", bind, "--directory", str(session / "monitor")], stdout=log, stderr=log, start_new_session=True)
