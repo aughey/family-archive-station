@@ -12,6 +12,7 @@ import time
 import wave
 
 from .common import Status, publish_new, temporary, write_json
+from .documents import remove_pending_page
 
 NS = 1_000_000_000
 
@@ -118,6 +119,8 @@ class PageAudioWriter:
         self.expected = self.written = self.finalized_samples = self.finalized_bytes = self.finalized = 0
         self.last_clock = None
         self.current_number = self.last_finalized = None
+        self.previous_last_finalized = None
+        self.target_finalized = self.target_samples = self.target_bytes = 0
         # Document narration rotates at page events, not the old timed interval.
         self.limit = 1_500_000_000 if self.structured else max(1, round(config['audio']['segment_seconds']*self.rate))
 
@@ -147,11 +150,14 @@ class PageAudioWriter:
         self.count, self.start_clock, self.start_offset = 0, stamp, offset
         self.gaps, self.pending_gaps = self.pending_gaps, []
 
-    def finish(self):
+    def finish(self, discard=False):
         if self.writer is None:
             return
         self.writer.close()
         self.writer = None
+        if discard:
+            self.temp.unlink()
+            return
         publish_new(self.temp, self.destination, self.config['durable'])
         context = {key: self.target[key] for key in ('document_id', 'page_id') if self.target and key in self.target}
         metadata = dict(schema_version=1, sequence=self.current_number, filename=self.destination.name,
@@ -166,15 +172,32 @@ class PageAudioWriter:
         self.last_finalized = self.current_number
         self.finalized_samples += self.count
         self.finalized_bytes += self.destination.stat().st_size
+        self.target_finalized += 1
+        self.target_samples += self.count
+        self.target_bytes += self.destination.stat().st_size
+
+    def _discard_target(self):
+        self.finish(discard=True)
+        remove_pending_page(self.session, self.target, self.config['durable'])
+        self.finalized -= self.target_finalized
+        self.finalized_samples -= self.target_samples
+        self.finalized_bytes -= self.target_bytes
+        self.last_finalized = self.previous_last_finalized
+        self.target_finalized = self.target_samples = self.target_bytes = 0
 
     def _switch(self, target, requested, actual, offset):
-        self.finish()
+        if target.get('discard_previous') and self.target:
+            self._discard_target()
+        else:
+            self.finish()
         if self.last_clock is not None and requested < self.last_clock:
             delay = self.last_clock-requested
             self.error(f'audio page boundary arrived {delay/1e6:.1f} ms after committed samples; samples preserved')
             self.pending_gaps.append(dict(reason='late_page_boundary', requested_clock_ns=requested, late_ns=delay))
         self.target = target
-        self._open(actual, offset)  # retain an empty WAV even for an unphotographed page
+        self.previous_last_finalized = self.last_finalized
+        self.target_finalized = self.target_samples = self.target_bytes = 0
+        self._open(actual, offset)  # a captured page retains even an empty WAV
 
     def _write(self, data, stamp, offset):
         cursor, total = 0, len(data)//2
@@ -216,11 +239,14 @@ class PageAudioWriter:
         if self.config['audio'].get('writer_delay_ms', 0):
             time.sleep(self.config['audio']['writer_delay_ms']/1000)
 
-    def close(self):
+    def close(self, discard_pending=False):
         for stamp, target in self.boundaries:
             self._switch(target, stamp, max(stamp, self.last_clock or stamp), self.expected)
         self.boundaries.clear()
-        self.finish()
+        if discard_pending and self.structured and self.target:
+            self._discard_target()
+        else:
+            self.finish()
 
 
 class AudioRecorder:
@@ -331,7 +357,7 @@ class AudioRecorder:
                 self.failed.set()
             finally:
                 try:
-                    writer.close()
+                    writer.close(discard_pending=True)
                 except BaseException as error:
                     self.status.error(error)
                     self.failed.set()

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "corpus_id": "family-archive",
+  "purpose": "Public privacy notice. This file contains no private collection registry.",
+  "private_catalog_path": "local/private-archive/archive-catalog.json",
+  "privacy_notice": "The private catalog contains collection coverage, bundle hashes, recovery locations and research context. Obtain an authorized private copy when working in a new checkout. Its absence does not mean no collections have been processed. Do not write private registry entries to this public file."
+}

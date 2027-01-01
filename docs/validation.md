@@ -109,3 +109,22 @@ All 28 Python tests passed on the Pi. Synthetic tests establish decreasing score
 The launcher previously checked the monitor port with a socket that did not enable address reuse. Old HTTP connections in `TIME_WAIT` therefore blocked preflight after shutdown even though no server was listening. The POSIX preflight now sets `SO_REUSEADDR`, matching the ordinary static HTTP server. A genuine occupied port produces an actionable startup error without a traceback or session allocation; startup does not stop the existing process.
 
 All 29 Python tests passed on the Pi. The new end-to-end regression makes a real HTTP connection that the server actively closes, verifies that a plain no-reuse bind reproduces the old failure, and immediately starts another complete session on the same port. It also verifies that a second launcher is refused while the original server is alive, with no extra session allocated and the original process left running. The operator's subsequent real session was observed recording on port 8080 and was left running.
+
+
+## Pending-page discard deployment (2026-12-31)
+
+Deployed the pending-page discard update to `picam` (`hackrf` SSH alias), in
+`/home/jha/family-archive-station`. Capture was stopped before deployment and
+was left stopped afterward; the historical-session monitor on port 8081 was
+left running. Nine installed source, test, contract and built-dashboard files
+were verified against SHA-256 hashes. Previous files are backed up under
+`local/before-pending-page-20261231T140020Z` on the Pi, with the deployment receipt
+at `local/pending-page-deployment-receipt.json`.
+
+All nine document/audio regression tests passed on the Pi, including the native
+library configuration check. The simulated coordinator document/page test also
+passed: requested captures and narration were retained, the trailing pending
+pages disappeared at document change and shutdown, closed document page counts
+excluded them, and finalized audio status matched saved recordings. This was a
+simulated-source check, not a new physical camera/microphone acceptance run.
+Existing archived sessions were not modified.

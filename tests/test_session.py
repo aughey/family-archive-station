@@ -170,7 +170,7 @@ class Coordinator(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0)
                 documents = sorted((session/'documents').glob('document-*'))
                 self.assertEqual(len(documents), 2)
-                self.assertEqual([len(list((d/'pages').glob('page-*'))) for d in documents], [3,2])
+                self.assertEqual([len(list((d/'pages').glob('page-*'))) for d in documents], [2,1])
                 captured = list(session.glob('documents/document-*/pages/page-*/capture.json'))
                 self.assertEqual(len(captured), 3)
                 for manifest_path in captured:
@@ -188,16 +188,18 @@ class Coordinator(unittest.TestCase):
                         self.assertTrue((session/side['preview_file']).exists())
                 for d, p in ((documents[0],3),(documents[1],2)):
                     page = d/'pages'/f'page-{p:06}'
-                    self.assertEqual(list((page/'images').glob('*.png')), [])
-                    audio = json.loads((page/'audio/000001.json').read_text())
-                    self.assertGreater(audio['sample_count'], 0)
+                    self.assertFalse(page.exists())
+                    metadata = json.loads((d/'document.json').read_text(encoding='utf-8'))
+                    self.assertEqual(metadata['page_count'], p-1)
                 report = inspect(session)
                 self.assertEqual(report['problems'], [])
-                self.assertEqual(report['counts']['pages'], 5)
+                self.assertEqual(report['counts']['pages'], 3)
                 self.assertEqual(report['counts']['images'], report['counts']['page_previews'])
                 audio_status = json.loads((session/'monitor/status/audio.json').read_text())
                 sidecars = list(session.glob('documents/document-*/pages/page-*/audio/*.json'))+list((session/'unassigned/audio').glob('*.json'))
-                self.assertEqual(sum(json.loads(p.read_text())['sample_count'] for p in sidecars), audio_status['samples_acquired'])
+                saved_samples = sum(json.loads(p.read_text())['sample_count'] for p in sidecars)
+                self.assertEqual(saved_samples, audio_status['samples_finalized'])
+                self.assertLess(saved_samples, audio_status['samples_acquired'])
             finally:
                 self.cleanup(proc)
 

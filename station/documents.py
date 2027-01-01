@@ -1,9 +1,22 @@
 """Document/page state and keypad actions shared by image and audio capture."""
 import json
 import os
+import shutil
 import threading
 
 from .common import sync_dir, write_json
+
+
+def remove_pending_page(session, context, durable):
+    """Remove only the current session's explicitly identified pending page."""
+    root = (session/'documents').resolve()
+    expected = root/context['document_id']/'pages'/context['page_id']
+    page = (session/context['directory']).resolve()
+    if page != expected or not page.is_relative_to(root):
+        raise ValueError('pending page directory escapes its document/session')
+    if page.exists():
+        shutil.rmtree(page)
+        sync_dir(page.parent, durable)
 
 
 class DocumentSession:
@@ -72,14 +85,25 @@ class DocumentSession:
         if notify:
             self.boundary(dict(self.context), stamp)
 
+    def _discard_page(self, stamp):
+        if self.page is None:
+            return
+        # Audio owns deletion during rotation: its held PCM may still be writing
+        # this directory. Do not write page metadata after sending the boundary.
+        self.document['page_count'] = self.page_number-1
+        self._record('discard_pending_page', None, stamp, target=dict(self.context),
+                     reason='no_capture_requested')
+        self.page = None
+
     def handle(self, event, stamp):
         """Return a frozen capture target, then advance narration to the next page."""
         if event['event'] != 'pressed' or event['key_code'] not in (82, 79, 80):
             return None
         with self.lock:
             if event['key_code'] == 82:  # keypad zero: new document, page one
-                self.boundary(self._context(self.document_number+1, 1), stamp)
-                self._close_page(stamp, 'closed_without_capture')
+                target = self._context(self.document_number+1, 1)
+                self.boundary(dict(target, discard_previous=True), stamp)
+                self._discard_page(stamp)
                 if self.document:
                     self.document.update(ended_at=self.clock.utc(stamp), state='closed')
                     self._write(f'documents/document-{self.document_number:06}/document.json', self.document)
@@ -123,9 +147,12 @@ class DocumentSession:
         return dict(self._snapshot)
 
     def close(self, stamp):
+        """Close metadata after the audio worker has stopped and drained."""
         with self.lock:
             try:
-                self._close_page(stamp, 'closed_without_capture')
+                if self.page is not None:
+                    remove_pending_page(self.session, self.context, self.config['durable'])
+                    self._discard_page(stamp)
                 if self.document:
                     self.document.update(ended_at=self.clock.utc(stamp), state='closed')
                     self._write(f'documents/document-{self.document_number:06}/document.json', self.document)

@@ -1,0 +1,77 @@
+# Family Archive: instructions for future agents
+
+This repository contains the offline acquisition station, archive enrichment
+scripts, and a private Box-backed viewer. Preserve the acquisition workflow:
+inference and network services belong in post-processing, not capture.
+
+## Start with the saved knowledge
+
+- Read [the archive catalog](docs/archive-catalog.json) to discover completed
+  collections, durable bundles, hashes, local copies and search coverage.
+- Read [the repeatable workflow](docs/archive-workflow.md) before processing a
+  new folder, and [the retrieval guide](docs/archive-retrieval.md) before answering
+  a question or proposing a cross-folder correlation.
+- Use [the run record template](docs/archive-run-template.md) for subsequent scans.
+- Folder-one results and operational history are in
+  [the results](docs/box1-folder1-results.md) and [the runbook](docs/box1-folder1-enrichment.md).
+
+The catalog and these instructions are the durable handoff. Conversation memory,
+an agent's own summaries and a Sprite's working disk are insufficient by themselves.
+Private source text lives in the verified bundles and ignored local results;
+keep raw letters, transcripts, secrets and share tokens out of Git.
+
+## Preserve evidence and previous work
+
+- Read originals; write derivatives into a separate, versioned run directory.
+  Preserve finalized bundles and their receipts. New interpretation or corrected
+  transcription gets its own revision rather than silently replacing evidence.
+- Retain full narration, word times, confidence, empty-recognition results,
+  narration-only pages and unassigned audio. Unassigned speech stays unassigned.
+- Analyze one representative image per photographed capture unless the task
+  requests more. Record the choice and preserve capture warnings.
+- Preserve source paths and original/upload hashes. Box PNGs may be verified
+  lossless recompressions; bind them using import provenance before processing.
+- Read and write text explicitly as UTF-8. Spreadsheet CSV text may have formula
+  escaping; use canonical JSON when quoting exact transcription.
+- Reuse validated completed artifacts. An indexing, publication or synthesis
+  failure must not trigger another transcription pass.
+
+## New folders must have distinct identities
+
+The current `hackmas/` batch workflow is a verified folder-one prototype, not a
+generic multi-collection runner. It hard-codes collection names, Box IDs, paths,
+prompts and search IDs. Follow the adaptation checklist in the workflow guide
+before a subsequent run. Do not copy folder-one commands unchanged.
+
+Document/page numbers restart. Every cross-folder reference and new search ID
+must include collection, session and page identity, plus the relevant processing
+version. The legacy Pinecone ID omits collection/session from its hash input and
+can overwrite earlier records if reused for another folder. Preserve that index
+until an explicit, tested migration; don't regenerate its IDs in place.
+
+## Use prior analysis as research context
+
+Search existing collections and fetch the underlying artifacts before making
+connections. Separate visible readings, narrated claims, human corrections and
+model hypotheses. Cite fully qualified source references in answers. Match
+uncertain spellings with variants; matching names alone do not establish identity.
+Carry contradictory evidence and unresolved dates forward.
+
+Keep first-pass transcription faithful to the new source. Context from another
+folder can support an explicitly sourced alternative reading, not a silent change
+to the original OCR or transcript. Human confirmation requires actual user or
+reviewer confirmation, not a successful processing job.
+
+## Scope and execution
+
+The user wants repeatable knowledge capture now. A shared transcript/search viewer
+and a question-answering agent are future work; build them when requested. The
+local research desk already exposes transcripts and image text. The deployed
+family viewer currently exposes photographs, not transcript/search features.
+
+For authorized processing, use existing project resources and their established
+credential handling. Verify actual targets, allowance and worker state. Older
+Sprites may idle while services are registered; use bounded active execution,
+checkpointing, quota backoff and persistent completion markers as documented.
+Do not turn a usage limit into a loop of failed requests. Follow existing user
+authorization; these documents introduce no new confirmation requirement.

@@ -2,6 +2,12 @@
 
 Independent continuous audio and full-resolution camera recording for Raspberry Pi 4/5, with USB numeric-keypad button capture. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
 
+For Fly.io Hackmas, we're building a narration analysis companion on Fly Sprites with a Deepgram Sprites connector and Codex. See [Family Archive Analyst — built with Fly.io](HACKMAS.md) for the event overview and our use of the Fly.io stack.
+
+For accumulated archive knowledge, start with the [collection catalog](docs/archive-catalog.json), [repeatable processing workflow](docs/archive-workflow.md), and [retrieval guide](docs/archive-retrieval.md). [AGENTS.md](AGENTS.md) tells future agents how to recover saved analysis, preserve evidence and prepare subsequent folders. The existing batch scripts still need collection-specific configuration and globally scoped search IDs before another folder is indexed.
+
+For post-processing, [crop recommendations](docs/crop-recommendations.md) uses a configurable local vision-model server to propose tight, separate bounds for pages and photographs. Run `python -m station.crop --help` after installing `requirements-crop.txt`. Recommendations, annotated previews, and optional cropped copies are written separately from the originals.
+
 ## Setup on 64-bit Raspberry Pi OS
 
 Install the Pi OS packages below if missing. Picamera2 comes from the OS, not a separate pip camera stack. Rust stable and Node 22+ are build dependencies; Node is not used during acquisition.
@@ -42,12 +48,12 @@ The default workflow organizes capture by **document and page**. One capture pro
 
 | Numeric keypad | Action |
 | --- | --- |
-| **0** | Close the previous document and start a new document at page 1, with a new narration WAV. |
+| **0** | Discard the previous document's uncaptured pending page and its narration, then start a new document at page 1 with a new narration WAV. |
 | **1** | Capture the current page in landscape, then open the next page and its narration WAV. |
 | **2** | Capture the current page in portrait (90 degrees counterclockwise in the supplied profile), then open the next page and its narration WAV. |
 | Other configured keys | Log annotation press/release events. Enter is an annotation in document mode. |
 
-The microphone stays open across page changes. Audio is split at the key-event timestamp rather than restarting the device, so samples are neither intentionally dropped nor duplicated. Narration is retained for the next page even if that page is never photographed. Audio before the first 0 is preserved under `unassigned/audio/`. Press 0 before the first page capture; a page-capture key without an active document is logged and reported as rejected. Holding a key does not repeat its action.
+The microphone stays open across page changes. Audio is split at the key-event timestamp rather than restarting the device. Narrate a page before pressing 1 or 2 to capture it; that press saves the page's narration and starts a pending next page. Pressing 0 or stopping the session discards the uncaptured pending page, including all its narration and metadata. Pages with a requested capture are retained even if image saving reports an error. Audio before the first 0 is preserved under `unassigned/audio/`. Press 0 before the first page capture; a page-capture key without an active document is logged and reported as rejected. Holding a key does not repeat its action.
 
 The camera continuously buffers unencoded full-resolution **4056 by 3040** frames in RAM while publishing a smaller live preview. A page-capture press selects up to the **five nearest preceding frames and five first following frames** within half a second each side: **ten images maximum per page**. Lower frame rates produce fewer images. Background workers save the chosen full-resolution PNGs, smaller JPEG derivatives and JSON metadata. Capture rotation uses a lossless pixel transpose, applied to originals and their preview derivatives. The commissioned camera mount uses `documents.landscape_rotation_degrees: 180` and `documents.portrait_rotation_degrees: 270` (90 degrees counterclockwise). Angles are clockwise; landscape accepts 0 or 180 and portrait accepts 90 or 270. Configurations omitting these fields retain the older 0/90 behavior. Existing sessions keep their recorded orientation. Frame writing does not run on the acquisition or input thread.
 
@@ -206,6 +212,8 @@ rsync -a -- "$SESSION/" "/media/backup/BOX-001/$(basename "$SESSION")/"
 ```
 
 Inspect the backup before reusing storage. Captures may contain private records; this public repository contains software and synthetic test reports only.
+
+For repeatable Windows uploads of whole capture folders to Box, see [Import captures to Box](docs/import-captures.md).
 
 ## Verification
 

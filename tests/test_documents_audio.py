@@ -56,8 +56,10 @@ class DocumentAudioTests(unittest.TestCase):
                              [('document-000001', 'page-000001'), ('document-000001', 'page-000002'),
                               ('document-000001', 'page-000003'), ('document-000002', 'page-000001')])
             documents.close(5_000_000_000)
-            blank = json.loads((root/context(1, 3)['directory']/'page.json').read_text())
-            self.assertEqual(blank['state'], 'closed_without_capture')
+            self.assertTrue(boundaries[-1][0]['discard_previous'])
+            document = json.loads((root/'documents/document-000001/document.json').read_text(encoding='utf-8'))
+            self.assertEqual(document['page_count'], 2)
+            self.assertFalse((root/context(2, 1)['directory']).exists())
             self.assertEqual(errors, [])
 
     def test_pcm_splits_on_sample_boundaries_without_loss_or_duplication(self):
@@ -82,7 +84,7 @@ class DocumentAudioTests(unittest.TestCase):
             last = json.loads(paths[-1].with_suffix('.json').read_text())
             self.assertEqual(last['page_id'], 'page-000003')
 
-    def test_new_document_and_uncaptured_final_page_keep_their_narration(self):
+    def test_new_document_and_shutdown_discard_uncaptured_pages_with_delayed_audio(self):
         with tempfile.TemporaryDirectory() as folder:
             root, errors = Path(folder), []
             clock = CaptureClock()
@@ -92,12 +94,61 @@ class DocumentAudioTests(unittest.TestCase):
             documents.handle(self.event(79, 2), 400_000_000)
             documents.handle(self.event(82, 3), 800_000_000)
             writer.block(0, 0, array('h', range(1000)).tobytes())
+            writer.close(discard_pending=True)
             documents.close(1_000_000_000)
-            writer.close()
-            for document, page, count in ((1,1,300), (1,2,400), (2,1,200)):
-                path = root/context(document,page)['directory']/'audio/000001.wav'
-                with wave.open(str(path)) as recording:
-                    self.assertEqual(recording.getnframes(), count)
+            path = root/context(1,1)['directory']/'audio/000001.wav'
+            with wave.open(str(path)) as recording:
+                self.assertEqual(recording.getnframes(), 300)
+                samples = array('h')
+                samples.frombytes(recording.readframes(300))
+                self.assertEqual(samples, array('h', range(100, 400)))
+            for document, page in ((1,2), (2,1)):
+                self.assertFalse((root/context(document,page)['directory']).exists())
+            for document, count in ((1,1), (2,0)):
+                metadata = json.loads((root/f'documents/document-{document:06}/document.json').read_text(encoding='utf-8'))
+                self.assertEqual(metadata['page_count'], count)
+            self.assertEqual(writer.finalized_samples, 400)  # unassigned + captured
+            self.assertEqual(writer.finalized, 2)
+            self.assertEqual(errors, [])
+
+    def test_rotation_discards_all_pending_segments_after_audio_already_written(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, errors = Path(folder), []
+            clock = CaptureClock()
+            writer = PageAudioWriter(root, self.config(), clock, errors.append)
+            writer.limit = 100  # exercise already finalized segments of a pending page
+            documents = DocumentSession(root, self.config(), clock, writer.boundary, errors.append)
+            documents.handle(self.event(82, 1), 0)
+            writer.block(0, 0, bytes(400))
+            pending = root/context(1,1)['directory']
+            self.assertEqual(len(list((pending/'audio').glob('*.wav'))), 2)
+            documents.handle(self.event(82, 2), 200_000_000)
+            documents.handle(self.event(82, 3), 200_000_000)
+            # Draining queued boundaries must also delete an empty pending page.
+            writer.close(discard_pending=True)
+            documents.close(200_000_000)
+            self.assertEqual(list(root.glob('documents/document-*/pages/page-*')), [])
+            self.assertEqual(writer.finalized, 0)
+            self.assertEqual(writer.finalized_samples, 0)
+            self.assertEqual(writer.finalized_bytes, 0)
+            self.assertEqual(errors, [])
+
+    def test_captured_page_survives_shutdown_with_empty_next_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root, errors = Path(folder), []
+            clock = CaptureClock()
+            writer = PageAudioWriter(root, self.config(), clock, errors.append)
+            documents = DocumentSession(root, self.config(), clock, writer.boundary, errors.append)
+            documents.handle(self.event(82, 1), 0)
+            target = documents.handle(self.event(80, 2), 0)
+            # A requested capture is evidence even when no image or PCM arrived.
+            writer.close(discard_pending=True)
+            documents.close(0)
+            captured = root/target['directory']
+            self.assertEqual(json.loads((captured/'page.json').read_text(encoding='utf-8'))['state'], 'capture_requested')
+            with wave.open(str(captured/'audio/000001.wav')) as recording:
+                self.assertEqual(recording.getnframes(), 0)
+            self.assertFalse((root/context(1,2)['directory']).exists())
             self.assertEqual(errors, [])
 
     def test_input_before_document_is_logged_and_rejected(self):
