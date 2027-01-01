@@ -171,6 +171,125 @@ engineering have not been fixed in this handoff. Those are the next creative
 decisions. No final script, storyboard, selected public excerpts or edited video
 is registered here.
 
+## Produced video assets — v1
+
+The supplied eight-scene Hack-mas storyboard now has a local production package
+at `local/video/hackmas-2026-v1/`. Start with its `index.html` review gallery and
+`README.md` editor guide. A portable delivery ZIP is at
+`local/video/family-archive-video-assets-v1.zip`.
+
+The package contains two animated title cards, the capture/architecture/results/
+iteration graphics, five alpha overlays, prepared saved-evidence inserts, a
+labeled future-interface concept and a recording of the actual dashboard with
+explicitly simulated inputs. MP4 inserts are 1080p/24 fps; animated overlays are
+ProRes 4444 MOV with transparent PNG stills. Editable HTML Canvas sources,
+provenance, media validation and delivery hashes accompany the renders.
+
+The primary research graphic is generic. A separate optional correspondence
+example quotes selected canonical greetings/closings with full page references;
+it remains a machine-unverified research lead, not an approved historical
+discovery. Editorial selection, narration recording, original camera footage and
+the final combined video edit remain separate production steps. Private source
+excerpts and all rendered media stay in ignored `local/` rather than Git.
+
 Use this file to assemble the narrative and its source-backed examples. When
 new video artifacts are created, add their paths and review status here so this
 remains the single entry point for subsequent chats.
+
+## Public project page and technical articles
+
+The companion website is authored in the separate checkout
+`C:/sandbox/augheywebsite/`. The stable public route is
+`https://aughey.com/projects/family-archive/`. The website was committed and
+pushed under explicit user authorization, and GitHub Pages deployment was
+verified. The landing page is
+`projects/family-archive/index.html` in that checkout, with companion articles
+under `capture/`, `architecture/`, and `evidence/`.
+
+The page tells the first-person project story, reports the completed experiment,
+and links its technical notes and public source code. The homepage and project
+index link to it. A social preview image and metadata accompany the page.
+Published films can be added to `projects/family-archive/videos.json`; see the
+adjacent `README.md` for maintenance instructions. No private archive images,
+letters, narration or research excerpts were copied into the website.
+
+Local website review screenshots and focused browser/link checks are saved in
+`local/website-family-archive/`. The pages passed desktop/mobile layout checks
+and empty/published/unavailable video-list checks.
+
+## Complete Fly.io technical films — v1
+
+Two complete narrated technical films are published at the project page's
+`#films` section, with written transcripts at
+`https://aughey.com/projects/family-archive/films/`:
+
+- **How the Family Archive uses Fly.io** — approximately 3:55; the capture /
+  controller / Sprite / Deepgram / Codex / Tigris / Pinecone architecture.
+- **Sprites connectors and recoverable archive processing** — approximately
+  2:52; gateway calls, the Pinecone custom API connector, scoped Tigris
+  transfers, Codex login, the earlier Box workflow and recovery semantics.
+
+The complete private production run is `local/video/fly-integration-v1/`:
+`index.html` reviews the films, `README.md` explains deliverables, and `source/`
+holds editable Canvas layouts and render/assembly scripts. The portable package
+is `local/video/family-archive-flyio-technical-films-v1.zip`. Captioned and clean
+1080p/24 fps masters, narration MP3s, English subtitle files, chapter text and
+transcripts are retained under the run's `final/` directory.
+
+Narration was generated through the user's configured **ElevenLabs MCP** using
+its existing OAuth connection: the professional library voice **Frank — Deep
+Documentary Narrator**, with **eleven_v4**. Provider-default alternate takes
+were retained and a take was selected autonomously under the user's request to
+produce the complete films without further help. Selected audio was transcribed
+through ElevenLabs Scribe for word-timed captions. Paid calls are checkpointed;
+the original archive's recognition jobs were not repeated.
+
+The films contain original conceptual graphics and source-derived relative
+request paths. No private family evidence, signed object URLs, connector IDs,
+or credentials were published. Provider receipts may contain expiring media
+capabilities and stay in ignored local storage; they are excluded from the
+portable ZIP and website.
+
+Website commit `cb3aff2` published the initial project pages. Commit `cc729a6`
+published both films, caption tracks, native players and transcripts. GitHub
+Pages run `53199080550` completed successfully. Public HTML/JSON/JS/VTT content
+was matched to the checkout, and both public MP4s were verified by full SHA-256
+comparison and HTTP 206 byte-range responses. Local media checks fully decoded
+all four masters; integrated narration loudness measured approximately
+−16.15 / −16.09 LUFS. Playback, seeking, captions, fallback links and responsive
+layouts passed website checks. See the run's `validation.json` and
+`website-deployment.json` for the saved verification.
+
+## Complete AI analysis / agent-pattern film — v1
+
+The third companion film, **Inside the AI analysis pipeline: Codex, prompts,
+and bounded agents**, is approximately **5:34**. Its separate production run is
+`local/video/ai-analysis-v1/`, with captioned and clean masters under `final/`,
+an editable Canvas viewer in `source/player.html`, and a portable package at
+`local/video/family-archive-ai-analysis-v1.zip`.
+
+The film explains scripted fan-out/fan-in document processing and hierarchical
+synthesis, rather than implying model-driven delegation or an agent SDK. It
+shows ordered image/narration inputs, verified prompt excerpts, an abridged
+Codex CLI invocation, the JSON fields, controller-side coverage/source checks,
+folder briefs and the bounded 67-/190-record research selections. It keeps
+coordinator operations, reading-task instructions, sandbox controls, saved
+artifacts and historical review distinct.
+
+Prompt excerpts and fields were checked against `hackmas/batch.py`,
+`hackmas/corpus_worker.py` and `hackmas/corpus_research.py` at archive source
+commit `a7a2624221c01795f730abf2aee4a1034e7fa0ae`. Source file hashes and
+transcript checks are saved in the media run's `provenance.json`. The film uses
+the same ElevenLabs MCP voice/model and caption workflow as the preceding
+technical films. No private family material or provider capabilities are
+included in the film, public site, or portable package.
+
+Website commit `3e19ab4` adds the new film as the first native player and its
+transcript at `/projects/family-archive/films/#analysis`, including source links
+pinned to the archive implementation revision. Full decoding, duration, frame
+rate, captions and loudness checks passed for both masters; website checks
+passed across four widths and all three native players. GitHub Pages run
+`53200582145` completed successfully. Public transcript/JSON/VTT content matched
+the checkout; the new public MP4 matched its source SHA-256, returned HTTP 206
+byte ranges, and passed browser playback/seeking with English captions showing.
+The live deployment receipt is `local/video/ai-analysis-v1/website-deployment.json`.
