@@ -184,7 +184,7 @@ class ResearchPreparationTests(unittest.TestCase):
                 (root/'focus-brief-v1.md').write_text('Fixture focused brief',encoding='utf-8')
                 collections.append({'collection_id':f'box1-folder{number}','processing_status':'complete',
                     'local':{'results_directory':str(root)},'counts':{},'bundle':{'sha256':'fixture'}})
-            save(base/'docs/archive-catalog.json',{'collections':collections})
+            save(base/'local/private-archive/archive-catalog.json',{'collections':collections})
             previous=Path.cwd()
             try:
                 os.chdir(base);prepare(run,run/'research')

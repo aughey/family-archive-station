@@ -5,7 +5,7 @@ from pathlib import Path
 
 def build(run):
     run=Path(run);template=Path('docs/archive-run-template.md').read_text(encoding='utf-8')
-    registry=json.loads(Path('docs/archive-catalog.json').read_text(encoding='utf-8'))
+    registry=json.loads(Path('local/private-archive/archive-catalog.json').read_text(encoding='utf-8'))
     jobs=json.loads((run/'jobs.private.json').read_text(encoding='utf-8'))['jobs']
     for job in jobs:
         if job.get('reuse_completed'):continue
@@ -52,7 +52,7 @@ def build(run):
           'Expected indexed source IDs versus returned IDs; content query checks':str(c.get('retrieval',{}).get('indexed_records',0))+' indexed; '+c.get('retrieval',{}).get('verification','pending'),
           'Local research desk and complete transcript/image-text access':local.get('research_desk','pending'),
           'Collection brief, research backlog and review status':str(target/'collection-brief.md') if target else 'Pending; review remains machine-unverified',
-          'Registry entry, runbook and next unresolved work updated':'docs/archive-catalog.json; docs/corpus-20261231-v2.md; current state '+c['processing_status']}
+          'Registry entry, runbook and next unresolved work updated':'local/private-archive/archive-catalog.json; docs/corpus-20261231-v2.md; current state '+c['processing_status']}
         text=template.replace('# Archive run record template','# '+c['title']+' — '+run.name)
         text=text.replace('Copy this into a collection-specific run record when another scanned folder is\nready. Fill actual values; this is a documentation template, not executable\nconfiguration.', 'Generated from the collection run template and actual frozen manifests/receipts.\nThis is a private operational record; it does not confirm historical interpretation.')
         for label,value in values.items():text=text.replace('- '+label+':','- '+label+': '+value)

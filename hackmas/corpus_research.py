@@ -18,7 +18,7 @@ def prepare(run,output,limit=320000):
     names=list(focus.get('correspondence_priority',{}).get('participants',[]))
     names+=focus.get('grandfather',{}).get('name','').split()
     personal_pattern=re.compile(r'\b(?:'+'|'.join(re.escape(n) for n in names if n)+r')\b',re.I)
-    registry=json.loads(Path('docs/archive-catalog.json').read_text(encoding='utf-8'))
+    registry=json.loads(Path('local/private-archive/archive-catalog.json').read_text(encoding='utf-8'))
     collections=[c for c in registry['collections'] if re.fullmatch('box1-folder[0-9]+',c['collection_id'])]
     if len(collections)!=20 or any(c['processing_status']!='complete' for c in collections):
         raise ValueError('Wait for all 20 folders to have verified complete evidence and search coverage')
@@ -141,7 +141,7 @@ def prepare_correspondence(run,output):
     names=[n for n in focus['correspondence_priority']['participants'] if n!=grandfather]
     names+=list(focus['correspondence_priority'].get('nickname_context',{}))
     pattern=re.compile(r'\b(?:'+'|'.join(re.escape(n) for n in set(names))+r')\b',re.I)
-    registry=json.loads(Path('docs/archive-catalog.json').read_text(encoding='utf-8'))
+    registry=json.loads(Path('local/private-archive/archive-catalog.json').read_text(encoding='utf-8'))
     records=[];documents=[];bundles=[];scanned=0
     for c in registry['collections']:
         if c['processing_status']!='complete':raise ValueError('Incomplete folder')

@@ -47,7 +47,7 @@ def audit(run):
     receipt=put_verified(client,bucket,'ingest/'+run.name+'/upload-final-audit.json',
                          (run/'upload-final-audit.json').read_bytes())
     save(run/'upload-final-audit-receipt.json',receipt)
-    registry_path=Path('docs/archive-catalog.json');registry=json.loads(registry_path.read_text(encoding='utf-8'))
+    registry_path=Path('local/private-archive/archive-catalog.json');registry=json.loads(registry_path.read_text(encoding='utf-8'))
     runs=registry.setdefault('ingest_runs',[])
     entry={'run_id':run.name,'status':'complete','collections':20,'files':len(expected),'bytes':total,
            'audit_uri':receipt['uri'],'audit_sha256':receipt['sha256'],

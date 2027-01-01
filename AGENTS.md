@@ -6,7 +6,7 @@ inference and network services belong in post-processing, not capture.
 
 ## Start with the saved knowledge
 
-- Read [the archive catalog](docs/archive-catalog.json) to discover completed
+- Read the private `local/private-archive/archive-catalog.json` to discover completed
   collections, durable bundles, hashes, local copies and search coverage.
 - Read [the repeatable workflow](docs/archive-workflow.md) before processing a
   new folder, and [the retrieval guide](docs/archive-retrieval.md) before answering
@@ -18,7 +18,12 @@ inference and network services belong in post-processing, not capture.
 The catalog and these instructions are the durable handoff. Conversation memory,
 an agent's own summaries and a Sprite's working disk are insufficient by themselves.
 Private source text lives in the verified bundles and ignored local results;
-keep raw letters, transcripts, secrets and share tokens out of Git.
+keep raw letters, transcripts, research findings, private registry entries, account
+billing, secrets and share tokens out of Git. The public catalog is a privacy
+notice, not a writable registry. If the private catalog is missing, obtain an
+authorized private copy; never infer that processed collections are absent.
+The pre-scrub documents are preserved in ignored
+`local/private-archive/privacy-review-20270101/`. Preserve them as evidence.
 
 ## Preserve evidence and previous work
 

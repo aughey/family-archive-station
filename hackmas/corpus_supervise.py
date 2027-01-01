@@ -141,7 +141,7 @@ def publish_research(run,directory='research',version='folder-first-research-v1'
     receipt=put_verified(client,bucket,f'research/{run.name}/{label}/{sha}/result-manifest.json',
                          json.dumps(result,ensure_ascii=False,indent=2).encode('utf-8'))
     result['manifest_uri']=receipt['uri']
-    path=Path('docs/archive-catalog.json');registry=json.loads(path.read_text(encoding='utf-8'))
+    path=Path('local/private-archive/archive-catalog.json');registry=json.loads(path.read_text(encoding='utf-8'))
     runs=registry.setdefault('research_runs',[])
     runs[:]=[r for r in runs if r.get('research_version')!=result['research_version']];runs.append(result)
     save(path,registry);build_index(registry,run);save(root/'publication-receipt.json',result)

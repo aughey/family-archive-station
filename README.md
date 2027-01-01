@@ -4,6 +4,8 @@ Independent continuous audio and full-resolution camera recording for Raspberry 
 
 For Fly.io Hackmas, we're building a narration analysis companion on Fly Sprites with a Deepgram Sprites connector and Codex. See [Family Archive Analyst — built with Fly.io](HACKMAS.md) for the event overview and our use of the Fly.io stack.
 
+See [repository privacy](docs/repository-privacy.md) before publishing changes. Family evidence, research results and the working collection registry stay in private storage; the public catalog contains an access notice.
+
 For accumulated archive knowledge, start with the [collection catalog](docs/archive-catalog.json), [repeatable processing workflow](docs/archive-workflow.md), and [retrieval guide](docs/archive-retrieval.md). [AGENTS.md](AGENTS.md) tells future agents how to recover saved analysis, preserve evidence and prepare subsequent folders. The existing batch scripts still need collection-specific configuration and globally scoped search IDs before another folder is indexed.
 
 For post-processing, [crop recommendations](docs/crop-recommendations.md) uses a configurable local vision-model server to propose tight, separate bounds for pages and photographs. Run `python -m station.crop --help` after installing `requirements-crop.txt`. Recommendations, annotated previews, and optional cropped copies are written separately from the originals.

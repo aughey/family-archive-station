@@ -123,7 +123,7 @@ def collect(run):
     run=Path(run);queue=run/'jobs.private.json'
     if not queue.exists():return 0
     jobs=json.loads(queue.read_text(encoding='utf-8'));client=storage();bucket=jobs['bucket']
-    registry_path=Path('docs/archive-catalog.json')
+    registry_path=Path('local/private-archive/archive-catalog.json')
     registry=json.loads(registry_path.read_text(encoding='utf-8'))
     changed=False;complete=0
     for job in jobs['jobs']:

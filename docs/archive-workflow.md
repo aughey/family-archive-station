@@ -131,7 +131,7 @@ permission or deployment approval flow.
     expected source-ID set and a meaningful content query. Publication/indexing
     retries consume saved artifacts, not another recognition pass.
 11. **Expose and register the result.** Make every narration and image transcription
-    available in the research desk/catalog. Update `archive-catalog.json`, the
+    available in the research desk/catalog. Update `local/private-archive/archive-catalog.json`, the
     run record and recovery notes. Mark complete only after coverage, durable
     publication and search verification; record partial/blocked stages explicitly.
 

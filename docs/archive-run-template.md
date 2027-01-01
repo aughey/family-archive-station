@@ -3,7 +3,8 @@
 Copy this into a collection-specific run record when another scanned folder is
 ready. Fill actual values; this is a documentation template, not executable
 configuration. Follow [the workflow](archive-workflow.md) and add completed,
-verified runs to [the catalog](archive-catalog.json).
+verified runs to the private `local/private-archive/archive-catalog.json`.
+Keep completed run records in ignored private storage.
 
 ## Identity and scope
 
