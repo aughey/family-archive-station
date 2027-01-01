@@ -1,5 +1,13 @@
 # Family Archive acquisition station
 
+The new [browser capture station](capture-web/README.md) is a separate Rust/Leptos
+client-side app with live camera preview, microphone metering and focus/exposure
+controls where supported. Run `trunk serve` from `capture-web/`, or build static
+assets with `trunk build --release`. Recording and uploads are not implemented.
+The [live browser station](https://aughey.github.io/family-archive-station/) is
+automatically built, tested and deployed by [GitHub Actions](.github/workflows/pages.yml)
+on pushes to `main`.
+
 Independent continuous audio and full-resolution camera recording for Raspberry Pi 4/5, with USB numeric-keypad button capture. Files are the interface; UTC timestamps correlate evidence. A static React dashboard observes capture. No Internet, database, inference or application backend is needed during acquisition.
 
 For Fly.io Hackmas, we're building a narration analysis companion on Fly Sprites with a Deepgram Sprites connector and Codex. See [Family Archive Analyst — built with Fly.io](HACKMAS.md) for the event overview and our use of the Fly.io stack.

@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/common", "crates/audio", "crates/gpio", "crates/png-encode"]
+exclude = ["capture-web"]
 resolver = "2"
 
 [workspace.package]

@@ -1,0 +1,6 @@
+{
+  "name": "archive-capture-web-browser-tests",
+  "private": true,
+  "scripts": { "test:browser": "node --test tests/browser.test.cjs" },
+  "devDependencies": { "playwright": "1.66.1" }
+}

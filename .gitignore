@@ -1,6 +1,9 @@
 /target/
 /dashboard/node_modules/
 /dashboard/dist/
+/capture-web/target/
+/capture-web/dist/
+/capture-web/node_modules/
 __pycache__/
 *.pyc
 /captures/

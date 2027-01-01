@@ -1,0 +1,113 @@
+name: Build and deploy capture station
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check public content
+        run: python3 scripts/check-public-content.py
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: capture-web -> target
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: capture-web/package-lock.json
+      - name: Read locked wasm-bindgen version
+        id: bindgen
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import tomllib
+          from pathlib import Path
+          lock = tomllib.loads(Path('capture-web/Cargo.lock').read_text(encoding='utf-8'))
+          version = next(p['version'] for p in lock['package'] if p['name'] == 'wasm-bindgen')
+          print(f'version={version}')
+          PY
+      - name: Install Trunk and matching wasm-bindgen
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2,wasm-bindgen@${{ steps.bindgen.outputs.version }}
+          fallback: none
+      - name: Check Rust formatting and unit tests
+        working-directory: capture-web
+        run: cargo fmt --check && cargo test --locked
+      - name: Configure Pages
+        if: github.event_name != 'pull_request'
+        id: pages
+        uses: actions/configure-pages@v5
+      - name: Build static capture station
+        id: build
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+        run: |
+          base_path="$PAGES_BASE_PATH"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$REPOSITORY_NAME" != *.github.io ]]; then
+            base_path="/$REPOSITORY_NAME"
+          fi
+          base_path="${base_path%/}"
+          echo "base_path=$base_path" >> "$GITHUB_OUTPUT"
+          cd capture-web
+          trunk build --release --locked --public-url "$base_path/"
+          touch dist/.nojekyll
+      - name: Install browser test dependencies
+        working-directory: capture-web
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Test the production artifact at its Pages subpath
+        env:
+          BASE_PATH: ${{ steps.build.outputs.base_path }}
+        run: |
+          preview_root="$RUNNER_TEMP/capture-pages-preview"
+          mkdir -p "$preview_root$BASE_PATH"
+          cp -R capture-web/dist/. "$preview_root$BASE_PATH/"
+          python3 -m http.server 3000 --bind 127.0.0.1 --directory "$preview_root" &
+          capture_server_pid=$!
+          trap 'kill "$capture_server_pid"' EXIT
+          for attempt in $(seq 1 50); do
+            if curl --fail --silent "http://127.0.0.1:3000$BASE_PATH/" > /dev/null; then break; fi
+            sleep 0.1
+          done
+          cd capture-web
+          CAPTURE_TEST_URL="http://127.0.0.1:3000$BASE_PATH/" npm run test:browser
+      - name: Upload tested static assets
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: capture-web/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy capture station
+        id: deployment
+        uses: actions/deploy-pages@v4
