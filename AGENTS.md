@@ -1,8 +1,35 @@
 # Family Archive: instructions for future agents
 
-This repository contains the offline acquisition station, archive enrichment
-scripts, and a private Box-backed viewer. Preserve the acquisition workflow:
+This repository contains the browser collection tool, offline Pi acquisition
+station, archive enrichment scripts, and a private Box-backed viewer. Preserve the acquisition workflow:
 inference and network services belong in post-processing, not capture.
+
+## Browser collection tool
+
+- The new Rust/Leptos client-side capture station lives in [`capture-web/`](capture-web/README.md).
+  Open the [live collection tool](https://aughey.github.io/family-archive-station/).
+  Read its README for operation, development, media controls and tests, and the
+  [browser storage contract](docs/browser-capture-storage.md) before changing
+  persistence, recovery or the future uploader.
+- Run `trunk serve` from `capture-web/` for local development. It is a separate
+  Cargo workspace. The [Pages workflow](.github/workflows/pages.yml) builds and
+  tests the static app, then deploys pushes to `main`; pull requests test only.
+- Container names are literal user labels, including slashes, dashes or periods.
+  Starting a collection creates a fresh session and opens document 1/page 1.
+  Keypad **0** starts a document; **1** captures landscape; **2** captures portrait.
+  Each photographed page retains three rotated PNGs, its own narration and timing/
+  provenance metadata. Page deletion does not renumber or reuse page numbers.
+- **New document (0) intentionally discards the unfinished, uncaptured pending
+  page and all its audio/checkpoints.** For example, after captures 1–3, page 4's
+  pending narration is discarded when document 2 starts. Previously captured
+  pages remain saved. Keep this behavior distinct from **Finish session** and
+  device-loss finalization, which currently retain unfinished narration. Do not
+  turn a discarded pending page into narration-only evidence during recovery.
+- Capture data stays in browser IndexedDB, with a local upload outbox. No network
+  uploader is configured. Queue states are not proof of remote storage; a future
+  uploader must verify uploaded assets and save a receipt. Reuse stored assets
+  when retrying publication. Browser container/session identities must be bound
+  explicitly to archive collection identities before enrichment.
 
 ## Start with the saved knowledge
 
