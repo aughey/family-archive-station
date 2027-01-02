@@ -1,4 +1,6 @@
 mod app;
+mod capture;
+mod capture_view;
 mod focus;
 mod media;
 

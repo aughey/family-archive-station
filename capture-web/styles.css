@@ -15,6 +15,32 @@ button { cursor: pointer; }
 button:hover:enabled { background: #34473b; }
 button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid #a3dfb5; outline-offset: 3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.collection-bar { padding: .6rem 1rem; border-bottom: 1px solid #303a32; min-width: 0; }
+.collection-start, .collection-current, .capture-actions { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.collection-start input { flex: 1; min-width: 0; border: 1px solid #435349; border-radius: .4rem; padding: .5rem .65rem; background: #101a13; color: #e8ede8; font-size: .8rem; }
+.collection-start button { font-size: .8rem; white-space: nowrap; }
+.collection-current { flex-wrap: wrap; font-size: .8rem; }
+.collection-name { flex: 1; min-width: 2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b8cfbf; }
+.collection-current strong { font-size: .8rem; white-space: nowrap; }
+.recording { font-size: .7rem; color: #9daaa0; }
+.recording.on { color: #ffa898; }
+.capture-actions { margin-top: .5rem; }
+.capture-actions button { font-size: .75rem; padding: .4rem .6rem; }
+.capture-status { display: block; color: #a3b0a6; font-size: .68rem; margin-top: .4rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.captured-pages { display: flex; gap: .65rem; padding: .6rem .8rem; border-top: 1px solid #303a32; overflow-x: auto; overflow-y: hidden; min-width: 0; scrollbar-width: thin; }
+.page-card { flex: 0 0 135px; border: 1px solid #435349; border-radius: .4rem; padding: .35rem; background: #101a13; }
+.page-image { height: 56px; position: relative; background: #080d09; display: flex; justify-content: center; align-items: center; }
+.page-image img { width: 100%; height: 100%; object-fit: contain; }
+.page-image b { position: absolute; left: .15rem; bottom: .1rem; background: #111d; font-size: .67rem; padding: .1rem .25rem; }
+.page-image > span { color: #a3b0a6; font-size: .7rem; }
+.page-info, .page-save-state { display: block; font-size: .6rem; margin-top: .2rem; color: #a3b0a6; white-space: nowrap; }
+.page-save-state { color: #b9d4bc; }
+.page-card[data-status="incomplete"] .page-save-state, .page-card[data-status="local_save_failed"] .page-save-state { color: #ffbd9e; }
+.page-card-actions { display: flex; justify-content: space-between; align-items: center; margin-top: .25rem; }
+.page-card-actions a { font-size: .65rem; color: #b8cfbf; }
+.page-card-actions button { font-size: .6rem; padding: .15rem .3rem; }
+.local-queue { border-block: 1px solid #303a32; padding: .75rem 0; margin-top: .75rem; }
 .station { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .station-header, .station-footer, .stage-heading, .header-actions, .monitor-heading, .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .station-header { padding: 1rem 1.5rem; border-bottom: 1px solid #303a32; }
@@ -25,7 +51,13 @@ h2 { margin: 0; font-size: .875rem; font-weight: 550; }
 .badge { padding: .4rem .7rem; border: 1px solid #425648; border-radius: 2rem; color: #b8cfbf; font-size: .75rem; white-space: nowrap; }
 .workspace { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; min-height: 0; padding: 1rem; }
 .workspace.with-settings { grid-template-columns: minmax(0, 1fr) 330px; }
-.capture-stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; border: 1px solid #303a32; border-radius: .75rem; background: #191f1b; overflow: hidden; }
+.capture-stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; border: 1px solid #303a32; border-radius: .75rem; background: #191f1b; overflow: hidden; }
+.capture-stage > .stage-heading { grid-row: 1; }
+.capture-stage > .collection-bar { grid-row: 2; }
+.capture-stage > .preview { grid-row: 3; }
+.capture-stage > .preview-caption { grid-row: 4; }
+.capture-stage > .monitor-strip { grid-row: 5; }
+.capture-stage > .captured-pages { grid-row: 6; }
 .stage-heading { padding: .75rem 1rem; border-bottom: 1px solid #303a32; flex-wrap: wrap; }
 .stage-status { color: #9daaa0; font-size: .75rem; }
 .stage-status.live { color: #a3dfb5; }
@@ -96,4 +128,44 @@ pre { font-size: .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .focus-reading > span { font-size: .65rem; }
   .quiet { font-size: .65rem; }
   .preview-caption { padding: .4rem .65rem; }
+  .collection-bar { padding: .4rem .65rem; }
+  .capture-actions { gap: .25rem; }
+  .capture-actions button { font-size: .65rem; padding: .35rem; }
+  .collection-current { gap: .3rem; }
+  .collection-current strong { font-size: .7rem; }
+  .collection-current .recording { font-size: .6rem; }
+  .captured-pages { padding: .4rem; gap: .4rem; }
+  .page-card { flex-basis: 125px; }
+}
+@media (max-width: 480px) {
+  .capture-stage > .stage-heading, .collection-current .recording, .focus-reading > span { display: none; }
+  .collection-current { flex-wrap: nowrap; }
+  .collection-name { font-size: .7rem; }
+  .monitor-strip .quiet { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-image { height: 45px; }
+}
+@media (max-height: 480px) {
+  .station-header { padding: .4rem .8rem; }
+  .station-header .brand { display: none; }
+  .station-header h1 { margin: 0; }
+  .station-footer { flex-wrap: nowrap; padding: .3rem .8rem; }
+  .capture-stage > .stage-heading { display: none; }
+  .collection-bar { padding: .3rem .65rem; }
+  .capture-status, .monitor-strip .hint, .focus-reading > span { display: none; }
+  .capture-actions { margin-top: .25rem; }
+  .collection-current { flex-wrap: nowrap; }
+  .collection-current .recording { display: none; }
+  .monitor-strip > section { padding: .3rem .65rem; }
+  .monitor-heading button { padding: .15rem .3rem; }
+  .focus-reading { margin-top: .1rem; }
+  .focus-reading strong { font-size: 1rem; }
+  .vu { margin-top: .3rem; height: .5rem; }
+  .quiet { margin: .15rem 0; }
+  .focus-monitor .quiet { display: none; }
+  .audio-monitor .quiet { font-size: .6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vu-scale { display: none; }
+  .preview-caption { padding: .2rem .65rem; }
+  .page-image { height: 34px; }
+  .page-card { padding: .2rem; }
+  .captured-pages { padding: .3rem .5rem; }
 }

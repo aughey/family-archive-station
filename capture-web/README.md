@@ -1,10 +1,12 @@
 # Browser capture station
 
-Rust + Leptos client-side single-page app, built with Trunk. Camera preview,
-microphone monitoring, focus measurement and device controls run in Rust/WASM in
-the browser. The page fills the viewport without page scrolling; the settings
-panel scrolls independently and overlays the preview on small screens. Nothing
-is recorded, persisted or uploaded. No application backend is required.
+Rust + Leptos client-side single-page app, built with Trunk. The interface,
+capture identities and focus calculation use Rust/WASM. Browser-native media
+and storage APIs provide camera preview, page narration, three-frame capture
+and an IndexedDB upload queue. The page fills the viewport without page scrolling;
+settings scroll independently and overlay the preview on small screens. Images
+and audio are saved locally. Network uploading is not configured and no
+application backend is required.
 
 This is a separate Cargo workspace so browser builds do not pull in the native
 station's hardware dependencies. Its Cargo.lock is committed independently.
@@ -67,18 +69,101 @@ without requesting the browser's exclusive fullscreen mode.
    support and a reported current value. Applying a control preserves the size,
    rate and other existing control constraints, then reads back the actual result.
    Ignored requests are reported. Missing readback is explicitly unverified.
-7. **Disconnect devices** stops every track and closes the audio graph/timers.
+7. **Disconnect devices** finishes an active capture session, stops every track,
+   and closes the monitoring audio graph/timers. Page recordings flush asynchronously
+   to local storage; wait for the session-saved status before leaving the page.
    Reconnect releases the old devices before opening the requested ones.
    Cancellation invalidates an in-flight permission request: if a stream arrives
    later, its tracks are stopped without replacing a newer connection. A pending
    browser permission prompt may need to be dismissed separately. Device loss
    stops the remaining tracks and reports an error. Leaving the page stops the
-   session, including when the browser puts the page in its back/forward cache.
+   session. Abrupt navigation cannot guarantee the final asynchronous write;
+   periodic audio checkpoints support recovery on the next session start.
 
 Camera controls depend on browser, driver and hardware. Unsupported controls stay
 disabled; the app cannot force a camera's autofocus or autoexposure to lock when
 those capabilities are absent. Device information includes raw track settings
-and capabilities for local diagnosis. They are not transmitted or saved.
+and capabilities for local diagnosis. Source settings are stored with each page
+for provenance. Device data is not transmitted.
+
+## Collection and page capture
+
+Connect devices, enter a container label such as `box1-folder3`, `box1/folder3`
+or `box1.folder3`, and choose **Start collection**. The name is one literal label,
+not a filesystem path or enforced box/folder hierarchy. Reusing a label reuses its
+local container identity; every capture session receives a new UUID. Document 1,
+page 1 opens automatically and starts its own microphone recording.
+
+| Keypad / button | Action |
+| --- | --- |
+| **0** | Start the next numbered document at page 1 and clear the current thumbnail strip. Previous documents stay saved locally. |
+| **1** | Capture the page in landscape orientation, then narrate the next numbered page. |
+| **2** | Capture the page in portrait orientation, then narrate the next numbered page. |
+
+Digit-row 0/1/2 also work. Held keys do not repeat. Input/select/editable fields
+ignore capture shortcuts, including when Num Lock changes the keypad key label.
+On-screen buttons provide the same actions. Document/page names require no typing.
+
+Capture keeps the latest presented frame before the trigger and the next two
+distinct presented frames, at the negotiated video resolution. Original captures
+are lossless PNGs; JPEG is used only for the small middle-frame thumbnail. Default
+rotation is 0° landscape and 90° clockwise portrait after normalizing a portrait
+camera feed to landscape (90° counterclockwise). Thus an already-portrait source
+stays portrait for the default portrait capture. Choose 180° landscape or
+90° counterclockwise portrait in settings before a session for another mount.
+All three frames share the rotation. Browser presentation can skip camera frames;
+metadata retains presented-frame IDs, timing and warnings rather than claiming
+sensor-perfect adjacency. Missing frames produce an explicitly incomplete local
+page, never duplicated stand-ins or a complete upload-queue entry.
+
+Audio uses a separate MediaRecorder instance for each page on the same open
+microphone track. Browser-supported Opus WebM/Ogg or MP4 is retained with its exact
+MIME type. The next recorder starts at the trigger before the old one is stopped;
+these are browser encoder boundaries, not calibrated sample-accurate cuts, and
+may overlap slightly or have device/encoder latency. Start/stop request times,
+start-event time and audio chunk delivery/timecode metadata are retained. Narration
+on a page that ends without a photo (new document or Finish session) is retained
+as a narration-only page. Nothing silently discards that speech.
+
+The thumbnail strip shows the current document's captured pages, their local/
+upload status, narration links and **Delete** buttons. Deleting a page removes
+its local image/audio assets and queued upload, retains an identity/metadata
+tombstone, and never renumbers later pages or reuses the deleted number. Recapture
+by appending a new page. Starting a document changes the strip, not stored history.
+If a future uploader is actively uploading a page, deletion waits for it to finish;
+deleting an uploaded local page does not issue a remote-delete operation.
+
+**Finish session** flushes the current narration and pending captures. Keep the
+tab open until it reports saved. PNG encoding is asynchronous; bounded pending
+saves and a 256 MiB raw-frame budget apply backpressure to capture buttons. Local
+save failures keep buffers in memory, block further acquisition, and expose
+**Retry local saves**. Do not close that tab before a retry succeeds.
+
+## Browser storage and uploader handoff
+
+The IndexedDB database `family-archive-capture`, version 1, stores named containers,
+sessions, documents, page metadata, image/audio Blob assets and an outbox. This is
+browser-local storage rather than the small string-only `localStorage` API.
+Completed pages become queued in the same transaction that finalizes their asset
+references and audio. Assets include exact byte counts, MIME types and SHA-256s.
+UTC timestamps and monotonic browser times tie input, video frames and narration
+to fully qualified container/session/document/page identities.
+
+No uploader runs yet. The local queue panel and footer show pending storage;
+page badges also support `uploading`, `uploaded` and `failed` states written by a
+future uploader. Local status polls read IndexedDB, never a network endpoint.
+The [storage contract](../docs/browser-capture-storage.md) documents the outbox,
+assets and deletion semantics for that process. Do not claim upload success until
+the uploader has verified remote storage and saved its receipt.
+
+Audio chunks checkpoint about once a second, subject to MediaRecorder scheduling.
+When a new session acquires the origin-wide capture lease, abandoned draft pages
+are recovered from completed checkpoints as incomplete evidence, with warnings;
+they are not silently uploaded as complete. A second active capture tab is refused.
+The final uncheckpointed audio tail and unfinished image encodes can be lost on a
+browser crash. Successfully saved pages survive reloads, but clearing site data,
+private browsing and browser eviction can remove local storage. Persistent storage
+is requested where available; the UI reports whether it was granted.
 
 Browser API references: [getUserMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia),
 [capabilities](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamTrack/getCapabilities),
@@ -160,10 +245,11 @@ npm run test:browser
 ```
 
 The URL defaults to http://127.0.0.1:3000/; set `CAPTURE_TEST_URL` to override it.
-Tests use Chromium's fake camera and a temporary generated audio calibration
-tone. They do not open physical devices. Coverage includes frame dimensions,
-focus ROI, nonzero audio levels, manual controls/readback, permissions/errors,
-reconnect, late cancellation, device loss, graph cleanup and viewport overflow.
+Tests use Chromium's fake camera, a synthetic color target and a temporary audio
+calibration tone. They do not open physical devices. Coverage includes full-resolution
+three-frame capture, actual PNG rotation, playable per-page audio, local hashes and
+queue commits, keypad/delete/new-document behavior, reload recovery, save failures,
+uploader-state display, tab coordination, media controls and viewport overflow.
 Chromium's fake camera reports a fixed manual mode despite advertising automatic
 modes; a separate explicit driver adapter tests those mode transitions. Physical
 device permissions, image fidelity, latency and real focus/exposure control
@@ -171,10 +257,12 @@ still require manual checks on the intended hardware/browser. The installed
 Edge version ended its synthetic video track during local testing; the repeatable
 suite uses Playwright's bundled Chromium.
 
-`src/main.rs` mounts the app; `src/app.rs` owns the controls; `src/media.rs` owns
-media resources and browser API calls; `src/focus.rs` contains the pure numerical
-algorithms. `web-sys` and `wasm-bindgen` provide DOM/media bindings, with Gloo
-owning interval/listener cleanup. Extended camera capabilities use a small
-reflective boundary because not every field is exposed by stable typed bindings.
-Future recording/capture persistence belongs in the browser; future server
-functions will call a separately deployed remote service.
+`src/main.rs` mounts the app; `src/app.rs` and `src/capture_view.rs` own the controls;
+`src/media.rs` owns live monitoring and device controls; `src/focus.rs` contains the
+pure numerical algorithms. `src/capture.rs` defines capture identities and the
+Rust controller. Its wasm-bindgen adapter `src/capture_io.js` owns browser-native
+frame surfaces, MediaRecorder instances, IndexedDB transactions and object URLs.
+Keeping native surfaces outside WASM avoids copying full-resolution RGBA frames
+through WASM memory. Trunk/wasm-bindgen include the adapter as static JS assets;
+there is no JavaScript build step for it. Future server functions will call a
+separately deployed remote service.

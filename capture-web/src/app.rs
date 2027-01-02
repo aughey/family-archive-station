@@ -1,6 +1,10 @@
 use leptos::prelude::*;
 use serde_json::json;
 
+use crate::capture::CaptureController;
+use crate::capture_view::{
+    CapturedPages, CollectionBar, LocalQueue, RotationSettings, install_keys,
+};
 use crate::media::{ConnectOptions, MediaController, Snapshot};
 
 type MediaHandle = StoredValue<MediaController, LocalStorage>;
@@ -9,6 +13,16 @@ type MediaHandle = StoredValue<MediaController, LocalStorage>;
 pub fn App() -> impl IntoView {
     let media = StoredValue::new_local(MediaController::new());
     let state = media.with_value(|m| m.state);
+    let capture = StoredValue::new_local(CaptureController::new(media.get_value()));
+    let capture_state = capture.with_value(|c| c.state);
+    let landscape = RwSignal::new(0_u16);
+    let portrait = RwSignal::new(90_u16);
+    let keys = StoredValue::new_local(Some(install_keys(
+        capture,
+        capture_state,
+        landscape,
+        portrait,
+    )));
     let device_list = Memo::new(move |_| state.with(|s| s.devices.clone()));
     let settings_open = RwSignal::new(true);
     let camera = RwSignal::new(String::new());
@@ -17,7 +31,13 @@ pub fn App() -> impl IntoView {
     let width = RwSignal::new("1920".to_owned());
     let height = RwSignal::new("1080".to_owned());
     let fps = RwSignal::new("15".to_owned());
-    on_cleanup(move || media.with_value(|m| m.dispose()));
+    on_cleanup(move || {
+        keys.update_value(|k| {
+            k.take();
+        });
+        capture.with_value(|c| c.dispose());
+        media.with_value(|m| m.dispose());
+    });
 
     let connect = move |_| {
         let size = resolution.get_untracked();
@@ -65,6 +85,7 @@ pub fn App() -> impl IntoView {
                             {move || { let s = state.get(); if s.busy { "Requesting devices…".into() } else if s.connected { s.video_status } else { "Not connected".into() } }}
                         </span>
                     </div>
+                    <CollectionBar capture state=capture_state media=state landscape portrait />
                     <div class="preview" class:has-video=move || state.get().connected>
                         <video id="camera-preview" autoplay muted playsinline aria-label="Live camera preview"></video>
                         <svg class="focus-overlay" aria-label="Center focus measurement area" aria-hidden=move || !state.get().connected
@@ -80,7 +101,7 @@ pub fn App() -> impl IntoView {
                         </div>
                     </div>
                     <div class="preview-caption">
-                        <span>{move || { let s = state.get(); if s.connected { format!("{} · {} × {} · {} fps negotiated", s.camera_label, s.camera.settings["width"], s.camera.settings["height"], s.camera.settings["frameRate"].as_f64().map(|v| format!("{v:.1}")).unwrap_or("unknown".into())) } else { "Live monitoring · no recording".into() } }}</span>
+                        <span>{move || { let s = state.get(); if s.connected { format!("{} · {} × {} · {} fps negotiated", s.camera_label, s.camera.settings["width"], s.camera.settings["height"], s.camera.settings["frameRate"].as_f64().map(|v| format!("{v:.1}")).unwrap_or("unknown".into())) } else { "Connect devices to begin".into() } }}</span>
                     </div>
                     <div class="monitor-strip">
                         <section class="focus-monitor" aria-label="Focus calibration">
@@ -104,12 +125,13 @@ pub fn App() -> impl IntoView {
                             <button type="button" class="small" hidden=move || !state.get().connected || state.get().rms.is_some() on:click=move |_| media.with_value(|m| m.resume_audio())>"Resume audio meter"</button>
                         </section>
                     </div>
+                    <CapturedPages capture state=capture_state />
                 </section>
 
                 <aside id="device-settings" class="settings-panel" hidden=move || !settings_open.get() aria-label="Device settings">
                     <div class="panel-heading"><h2>"Devices & settings"</h2><button type="button" class="small" on:click=move |_| settings_open.set(false)>"Close"</button></div>
                     <p class="hint">"Connect opens the browser permission prompt. Device names may appear only after access is granted."</p>
-                    <fieldset disabled=move || state.get().busy>
+                    <fieldset disabled=move || state.get().busy || capture_state.get().active || capture_state.get().busy>
                         <legend>"Sources"</legend>
                         <label for="camera-device">"Camera"</label>
                         <select id="camera-device" prop:value=move || camera.get() on:change=move |ev| camera.set(event_target_value(&ev))>
@@ -141,6 +163,9 @@ pub fn App() -> impl IntoView {
                     <button type="button" class="disconnect" disabled=move || !state.get().connected && !state.get().busy on:click=move |_| media.with_value(|m| m.disconnect())>{move || if state.get().busy { "Cancel connection" } else { "Disconnect devices" }}</button>
                     <p class="hint" hidden=move || !state.get().busy>"Waiting for permission. Cancel stops any stream returned later; dismiss the browser prompt separately if it stays open."</p>
 
+                    <RotationSettings state=capture_state landscape portrait />
+                    <LocalQueue capture state=capture_state />
+
                     <fieldset disabled=move || !state.get().connected || state.get().controls_busy>
                         <legend>"Camera controls"</legend>
                         <p class="hint">"Only settings exposed by this camera and browser are available. Values shown below are read back from the device."</p>
@@ -161,12 +186,13 @@ pub fn App() -> impl IntoView {
                 </aside>
             </main>
             <div class="messages">
+                <p class="error-banner" role="alert" hidden=move || capture_state.get().error.is_empty()>{move || capture_state.get().error}</p>
                 <p class="error-banner" role="alert" hidden=move || state.get().error.is_empty()>{move || state.get().error}</p>
-                <p class="notice" role="status" hidden=move || state.get().notice.is_empty()>{move || state.get().notice}</p>
+                <p class="notice" role="status" hidden=move || { let s = state.get(); s.notice.is_empty() || (capture_state.get().active && s.notice.starts_with("Devices connected · start")) }>{move || state.get().notice}</p>
             </div>
             <footer class="station-footer" aria-label="Station status">
                 <span class="runtime-status"><span class="status-dot" class:active=move || state.get().connected aria-hidden="true"></span>{move || if state.get().connected { "Devices connected" } else { "Browser app ready" }}</span>
-                <span>"Uploads disabled"</span>
+                <span>{move || { let s = capture_state.get(); if s.uploaded_pages > 0 || s.uploading_pages > 0 { format!("{} queued · {} uploading · {} on network", s.queued_pages, s.uploading_pages, s.uploaded_pages) } else if s.local_pages > 0 { format!("{} queued · uploads off", s.queued_pages) } else { "Uploads disabled".into() } }}</span>
             </footer>
         </div>
     }

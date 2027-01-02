@@ -2,8 +2,10 @@
 
 The new [browser capture station](capture-web/README.md) is a separate Rust/Leptos
 client-side app with live camera preview, microphone metering and focus/exposure
-controls where supported. Run `trunk serve` from `capture-web/`, or build static
-assets with `trunk build --release`. Recording and uploads are not implemented.
+controls where supported. Named sessions capture three rotated PNGs and per-page
+narration into browser-local storage, with keypad document/page controls and an
+outbox for a future uploader. Run `trunk serve` from `capture-web/`, or build static
+assets with `trunk build --release`. Network uploads are not configured.
 The [live browser station](https://aughey.github.io/family-archive-station/) is
 automatically built, tested and deployed by [GitHub Actions](.github/workflows/pages.yml)
 on pushes to `main`.

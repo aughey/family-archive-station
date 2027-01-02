@@ -143,6 +143,7 @@ struct Inner {
     interval: Option<Interval>,
     device_listener: Option<EventListener>,
     page_listener: Option<EventListener>,
+    before_disconnect: Option<Rc<dyn Fn()>>,
 }
 
 #[derive(Clone)]
@@ -228,6 +229,10 @@ impl MediaController {
     }
 
     pub fn disconnect(&self) {
+        let callback = self.inner.borrow().before_disconnect.clone();
+        if let Some(callback) = callback {
+            callback();
+        }
         let mut inner = self.inner.borrow_mut();
         inner.generation += 1;
         inner.interval = None;
@@ -249,6 +254,18 @@ impl MediaController {
                 ..Snapshot::default()
             };
         });
+    }
+
+    pub fn on_disconnect(&self, callback: Rc<dyn Fn()>) {
+        self.inner.borrow_mut().before_disconnect = Some(callback);
+    }
+
+    pub fn stream(&self) -> Option<MediaStream> {
+        self.inner
+            .borrow()
+            .session
+            .as_ref()
+            .map(|s| s.stream.clone())
     }
 
     pub fn dispose(&self) {
@@ -319,7 +336,7 @@ impl MediaController {
                                 .map(|n| n.to_string())
                                 .unwrap_or("unknown".into())
                         );
-                        s.notice = "Live monitoring only · nothing is recorded or uploaded.".into();
+                        s.notice = "Devices connected · start a collection to record locally. Uploads disabled.".into();
                     });
                     let weak = Rc::downgrade(&this.inner);
                     let state = this.state;
