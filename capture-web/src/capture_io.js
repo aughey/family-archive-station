@@ -41,6 +41,14 @@ class Archive {
     });
   }
   put(store, value) { return this.write([store], get => get(store).put(value)); }
+  async discardPage(id) {
+    const assets = await this.assets(id);
+    await this.write(['pages', 'assets', 'outbox'], get => {
+      for (const asset of assets) get('assets').delete(asset.id);
+      get('pages').delete(id);
+      get('outbox').delete(id);
+    });
+  }
   async finishPage(meta, assets, chunks) {
     await this.write(['pages', 'assets', 'outbox'], get => {
       for (const asset of assets) get('assets').put(asset);
@@ -105,7 +113,7 @@ class PageAudio {
     this.end = new Promise(resolve => { this.resolveEnd = resolve; });
     this.recorder.onstart = () => { this.meta.audio_start_event_ms = mono(); };
     this.recorder.ondataavailable = event => {
-      if (!event.data.size) return;
+      if (this.discardRequested || !event.data.size) return;
       const index = this.chunks.length, at = iso();
       this.chunks.push(event.data);
       const timing = { index, timecode_ms: event.timecode, delivered_at: at, bytes: event.data.size };
@@ -113,12 +121,14 @@ class PageAudio {
       const asset = { id: `${identity.id}/audio-chunk-${String(index).padStart(8, '0')}`,
         page_id: identity.id, role: 'audio-chunk', index, blob: event.data, ...timing };
       this.chunkWrites.push(owner.store.put('assets', asset).catch(error => {
+        if (this.discardRequested) return;
         this.meta.warnings.push(`Audio checkpoint failed: ${error.message}`);
         owner.error = `Local audio checkpoint failed: ${error.message}. Stopping acquisition to preserve this page.`;
         owner.emit(); queueMicrotask(() => owner.finish('storage-checkpoint-failed'));
       }));
     };
     this.recorder.onerror = event => {
+      if (this.discardRequested) return;
       this.meta.warnings.push(`Audio recorder error: ${event.error?.message || 'unknown recording error'}`);
       owner.error = 'Audio recording failed. Acquired material is being retained.';
       queueMicrotask(() => owner.finish('audio-recorder-error'));
@@ -135,6 +145,7 @@ class PageAudio {
     });
     // Attach a rejection handler immediately; finalization also checks this write.
     this.draft.catch(error => {
+      if (this.discardRequested) return;
       owner.error = `Cannot checkpoint the current page: ${error.message}`;
       owner.emit(); queueMicrotask(() => owner.finish('draft-save-failed'));
     });
@@ -148,6 +159,16 @@ class PageAudio {
       else if (this.stopped) this.resolveEnd();
     }
     return this.end;
+  }
+  discard() {
+    if (this.meta.expected_images) throw Error('A requested capture cannot be discarded as an unfinished page.');
+    this.discardRequested = true;
+    this.stop();
+    // Persist the user's intent before removing checkpoints. Recovery must not
+    // turn this deliberately discarded draft back into a narration-only page.
+    this.discardMarker = { ...copy(this.meta), status: 'discard_pending', discard_reason: 'new-document', discard_requested_at: iso(), audio_chunks: [], assets: [] };
+    this.discardIntent = this.draft.catch(() => {}).then(() => this.owner.store.put('pages', this.discardMarker));
+    this.discardIntent.catch(() => {});
   }
   cleanup() {
     this.recorder.onstart = this.recorder.ondataavailable = this.recorder.onstop = this.recorder.onerror = null;
@@ -316,10 +337,10 @@ export class CaptureIO {
   newDocument(next) {
     if (!this.running || this.burst || this.jobs.size >= 2 || this.failedJobs.size) throw Error('Wait for the pending capture/local saves before starting a document.');
     const previous = this.current;
-    const upcoming = new PageAudio(this, next); previous.stop(); this.current = upcoming;
+    const upcoming = new PageAudio(this, next); previous.discard(); this.current = upcoming;
     this.store.put('documents', this.document(next)).catch(error => { this.error = error.message; this.finish('document-save-failed'); });
-    this.launch({ page: previous, frames: [], rotation: 0 });
-    this.clearViews(); this.status = 'New document · narrating page 1'; this.error = ''; this.emit();
+    this.launch({ page: previous, frames: [], rotation: 0, discard: true });
+    this.clearViews(); this.status = 'New document · unfinished page discarded · narrating page 1'; this.error = ''; this.emit();
   }
   finish(reason) {
     if (!this.running || this.finishing) return;
@@ -367,6 +388,17 @@ export class CaptureIO {
     await page.stop(); await Promise.all(page.chunkWrites);
     // A failed draft write may be retried here from the in-memory recording.
     await page.draft.catch(() => {});
+    if (job.discard) {
+      // Wait for stop and every earlier checkpoint write before deleting, so a
+      // late dataavailable event cannot recreate the discarded recording.
+      if (!job.discardIntentDone) {
+        await page.discardIntent;
+        job.discardIntentDone = true;
+      }
+      await this.store.discardPage(meta.id);
+      page.cleanup(); page.chunks = []; page.meta.audio_chunks = [];
+      return;
+    }
     meta.status = 'saving'; await this.store.put('pages', copy(meta));
     job.assets ||= [];
     for (let i = 0; i < job.frames.length; i++) {
@@ -445,10 +477,19 @@ export class CaptureIO {
     if (this.jobs.size) throw Error('Wait for current saves to complete before retrying.');
     const jobs = [...this.failedJobs.values()]; this.failedJobs.clear(); this.error = '';
     if (jobs.length && !this.running) this.finishing = true;
-    for (const job of jobs) this.launch(job);
+    for (const job of jobs) {
+      if (job.discard && !job.discardIntentDone) {
+        job.page.discardIntent = this.store.put('pages', job.page.discardMarker);
+        job.page.discardIntent.catch(() => {});
+      }
+      this.launch(job);
+    }
     this.emit();
   }
   async recover() {
+    for (const meta of (await this.store.all('pages')).filter(p => p.status === 'discard_pending')) {
+      await this.store.discardPage(meta.id);
+    }
     const pages = (await this.store.all('pages')).filter(p => ['recording', 'saving'].includes(p.status));
     for (const meta of pages) {
       const existing = await this.store.assets(meta.id);

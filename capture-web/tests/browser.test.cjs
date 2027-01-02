@@ -219,6 +219,75 @@ test('typing digits does not trigger acquisition', async t => {
   await finishSession(page);
 });
 
+test('new document discards pending page four and all checkpoint audio while keeping captured pages one to three', async t => {
+  const page = await pageForTest(t);
+  await captureSession(page);
+  for (const number of [1, 2, 3]) {
+    await page.getByRole('button', { name: '1 Landscape', exact: true }).click();
+    await savedPage(page, number);
+    if (number < 3) await page.waitForTimeout(250);
+  }
+  assert.equal(await page.getByTestId('current-page').textContent(), 'Doc 1 · Page 4');
+  let before;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    before = await archive(page);
+    if (before.assets.some(a => a.role === 'audio-chunk' && a.page_id.endsWith('page-000004'))) break;
+    await page.waitForTimeout(100);
+  }
+  const pending = before.pages.find(p => p.document_number === 1 && p.page_number === 4);
+  assert.ok(before.assets.some(a => a.role === 'audio-chunk' && a.page_id === pending.id), 'Pending narration was actually checkpointed');
+  const originals = before.pages.filter(p => p.status === 'ready').map(p => ({ id: p.id, assets: p.assets }));
+  await page.keyboard.press('Numpad0');
+  await page.waitForFunction(() => document.querySelector('[data-testid="current-page"]').textContent === 'Doc 2 · Page 1');
+  let after;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    after = await archive(page);
+    if (!after.pages.some(p => p.id === pending.id) && !after.assets.some(a => a.page_id === pending.id)) break;
+    await page.waitForTimeout(100);
+  }
+  assert.equal(await page.locator('.page-card').count(), 0);
+  assert.deepEqual(after.pages.filter(p => p.document_number === 1).map(p => p.page_number), [1, 2, 3]);
+  assert.ok(after.assets.every(a => a.page_id !== pending.id));
+  assert.ok(after.outbox.every(entry => entry.id !== pending.id));
+  assert.deepEqual(after.pages.filter(p => p.document_number === 1).map(p => ({ id: p.id, assets: p.assets })), originals);
+  await page.waitForTimeout(300);
+  await page.getByRole('button', { name: '1 Landscape', exact: true }).click();
+  await savedPage(page, 1);
+  await finishSession(page);
+  after = await archive(page);
+  assert.ok(after.pages.every(p => p.id !== pending.id));
+  assert.ok(after.assets.every(a => a.page_id !== pending.id));
+  assert.ok(after.pages.some(p => p.document_number === 2 && p.page_number === 1 && p.status === 'ready'));
+});
+
+test('recovery removes a committed new-document discard marker instead of resurrecting its narration', async t => {
+  const page = await pageForTest(t);
+  await captureSession(page);
+  await page.getByRole('button', { name: '1 Landscape', exact: true }).click(); await savedPage(page, 1);
+  await finishSession(page);
+  const data = await archive(page);
+  const pending = data.pages.find(p => p.page_number === 2);
+  await page.evaluate(async id => {
+    const db = await new Promise(resolve => { const req = indexedDB.open('family-archive-capture'); req.onsuccess = () => resolve(req.result); });
+    const value = await new Promise(resolve => { const req = db.transaction('pages').objectStore('pages').get(id); req.onsuccess = () => resolve(req.result); });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['pages', 'outbox'], 'readwrite');
+      tx.objectStore('pages').put({ ...value, status: 'discard_pending', discard_reason: 'new-document' });
+      tx.objectStore('outbox').delete(id);
+      tx.oncomplete = resolve; tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  }, pending.id);
+  await page.getByRole('button', { name: 'Start collection', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.capture-actions button:nth-child(2)').disabled);
+  const after = await archive(page);
+  assert.ok(after.pages.every(p => p.id !== pending.id));
+  assert.ok(after.assets.every(a => a.page_id !== pending.id));
+  assert.ok(after.outbox.every(entry => entry.id !== pending.id));
+  assert.ok(after.pages.some(p => p.document_number === 1 && p.page_number === 1 && p.status === 'ready'));
+  await page.waitForTimeout(250); await finishSession(page);
+});
+
 test('lossless portrait rotation moves the source corners to the expected positions', async t => {
   const page = await pageForTest(t, () => {
     const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);

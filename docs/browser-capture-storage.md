@@ -48,7 +48,16 @@ Audio is a standalone MediaRecorder file per page. Its reported MIME type is
 authoritative; do not assume WAV. Pages record start/stop request UTC/monotonic
 times, actual start-event time where available, duration based on request times,
 source microphone settings and chunk delivery/timecodes. Encoder boundaries can
-overlap or have latency. Narration-only pages are evidence, not disposable gaps.
+overlap or have latency. Finish/disconnection preserves unfinished narration as
+a narration-only page. Starting a new document explicitly discards its predecessor's
+uncaptured pending page, including all narration; earlier captured pages remain.
+
+New-document discard first stops/checks the recorder and marks the draft
+`discard_pending`. Late audio events are ignored, earlier checkpoint writes finish,
+and a transaction removes that page, its assets/checkpoints and outbox entry.
+The discarded page is never finalized as narration-only or queued for upload.
+Recovery finishes any committed `discard_pending` cleanup instead of restoring
+that draft as archive evidence.
 
 While recording, `assets` receives ordinal `audio-chunk` records about every
 second. Chunks from one recorder must be concatenated in ordinal order with the

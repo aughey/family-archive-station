@@ -122,8 +122,11 @@ MIME type. The next recorder starts at the trigger before the old one is stopped
 these are browser encoder boundaries, not calibrated sample-accurate cuts, and
 may overlap slightly or have device/encoder latency. Start/stop request times,
 start-event time and audio chunk delivery/timecode metadata are retained. Narration
-on a page that ends without a photo (new document or Finish session) is retained
-as a narration-only page. Nothing silently discards that speech.
+on a page that ends without a photo at **Finish session** is retained as a
+narration-only page. **New document (0)** deliberately discards the unfinished
+pending page and its recording/checkpoints. For example, after captures 1–3,
+pressing 0 while narrating page 4 keeps pages 1–3 and drops page 4 entirely.
+The next document starts at page 1 with a fresh recorder.
 
 The thumbnail strip shows the current document's captured pages, their local/
 upload status, narration links and **Delete** buttons. Deleting a page removes
